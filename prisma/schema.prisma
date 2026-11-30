@@ -40,6 +40,9 @@ model User {
   webImages     WebImage[]
   webLoginCodes WebLoginCode[]
   desktopAuthRequests DesktopAuthRequest[]
+  telegramLinks     TelegramLink[]
+  telegramBindings  TelegramBinding[]
+  telegramDeliveries TelegramDelivery[]
 }
 
 model Identity {
@@ -391,6 +394,61 @@ model DesktopAuthRequest {
 
   @@index([expiresAt])
   @@index([clientIpHash, createdAt])
+}
+
+// One active Telegram chat per Arni account. The bot token and numeric chat id stay here.
+// Summaries are not stored: only a hash, so a repeat can be told from a different text.
+model TelegramLink {
+  id             String    @id @default(uuid())
+  userId         String
+  tokenHash      String    @unique
+  expiresAt      DateTime
+  consumedAt     DateTime?
+  chatId         String?
+  telegramUserId String?
+  telegramName   String?
+  createdAt      DateTime  @default(now())
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+model TelegramBinding {
+  id             String    @id @default(uuid())
+  userId         String
+  // Set to userId while this is the account's one active binding. Null after revoke.
+  activeKey      String?   @unique
+  chatId         String
+  telegramUserId String
+  telegramName   String
+  createdAt      DateTime  @default(now())
+  revokedAt      DateTime?
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deliveries     TelegramDelivery[]
+
+  @@index([userId, createdAt])
+}
+
+model TelegramDelivery {
+  id         String    @id @default(uuid())
+  userId     String
+  runId      String
+  bindingId  String
+  textHash   String
+  status     String
+  retryAt    DateTime?
+  errorCode  String?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  binding    TelegramBinding @relation(fields: [bindingId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, runId, bindingId])
+}
+
+model TelegramUpdate {
+  updateId  BigInt   @id
+  createdAt DateTime @default(now())
 }
 
 enum Plan {
