@@ -2,6 +2,7 @@
  * Promotional OpenRouter models offered at $0 without the `:free` suffix.
  * `stealth/tinsel-alpha` is a temporary stealth model (reviewed 2026-12-08).
  * An id here is free only while `zeroPrice` still sees a zero catalog price.
+ * These models do not spend the daily :free step counter.
  * CommonJS so Node's test runner, the script transpiler, and the Next bundler all load it.
  */
 
