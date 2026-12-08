@@ -28,7 +28,7 @@ import { usageStream } from '@/lib/usageStream';
 import { MAX_CHAT_BYTES, screenshotCount } from '@/lib/llm/vision';
 import { usageCostMicros } from '@/lib/budgetPolicy';
 import { modelCapabilities } from '@/lib/llm/modelCapabilities';
-import { isFreeRouterId } from '@/lib/llm/freeModels.js';
+import { isFreeRouterId, isPromoFreeId } from '@/lib/llm/freeModels.js';
 import { freeRequestBody, routerCatalog, routerModel, zeroPrice } from '@/lib/llm/openRouterCatalog';
 import { requestClient } from '@/lib/requestClient';
 import { retryEmptyStream } from '@/lib/llm/emptyStreamRetry';
@@ -199,7 +199,9 @@ export async function POST(req: NextRequest) {
     }
 
     let freeSteps: FreeStepSnapshot | null = null;
-    if (isFreeModel) {
+    // A promotional $0 model does not spend the daily step counter. A later fallback onto a :free model does.
+    const spendsFreeStep = isFreeModel && typeof body.model === 'string' && !isPromoFreeId(body.model);
+    if (spendsFreeStep) {
       freeSteps = await reserveFreeStep(user.id);
       if (!freeSteps) {
         const fresh = await prisma.user.findUnique({ where: { id: user.id } });
@@ -218,7 +220,7 @@ export async function POST(req: NextRequest) {
 
     // A red :free model is sent to the next green or yellow model in picker order.
     // Bedrock and paid models are left untouched.
-    if (isFreeModel && !geminiPick && typeof body.model === 'string') {
+    if (spendsFreeStep && !geminiPick && typeof body.model === 'string') {
       const candidates = (await routerCatalog()).filter(model => zeroPrice(model) && (!images || model.architecture?.input_modalities?.includes('image'))).map(model => model.id);
       const routed = await routeFreeModel(body.model, candidates);
       if (routed.routedFrom) {
@@ -265,6 +267,16 @@ export async function POST(req: NextRequest) {
         const candidates = (await routerCatalog()).filter(model => zeroPrice(model) && (!images || model.architecture?.input_modalities?.includes('image'))).map(model => model.id);
         const routed = await routeFreeModel(failedModel, candidates);
         if (routed.routedFrom && routed.model !== failedModel) {
+          // The first call was a promo model and spent no step. The :free fallback uses the shared quota.
+          if (!reservedUserId && routed.model.endsWith(':free')) {
+            const step = await reserveFreeStep(user.id);
+            if (!step) {
+              if (budgetReservationId) { await settleBudget(budgetReservationId, null); }
+              return new NextResponse(errorText, { status: response.status });
+            }
+            freeSteps = step;
+            reservedUserId = user.id;
+          }
           routedFrom = routed.routedFrom;
           body.model = routed.model;
           trackedModel = routed.model;
@@ -275,7 +287,15 @@ export async function POST(req: NextRequest) {
       // Google's free tier is the reserve when OpenRouter has nothing left to try.
       let recovered = false;
       if (!hopped || [429, 502, 503].includes(response.status)) {
-        const reserve = await completeWithGemini(body);
+        if (!reservedUserId && process.env.GEMINI_API_KEY) {
+          const step = await reserveFreeStep(user.id);
+          if (step) {
+            freeSteps = step;
+            reservedUserId = user.id;
+          }
+        }
+        const sharedFallback = Boolean(reservedUserId) || !isPromoFreeId(String(body.model));
+        const reserve = sharedFallback ? await completeWithGemini(body) : null;
         if (reserve) {
           routedFrom = routedFrom ?? failedModel;
           trackedModel = reserve.model;
