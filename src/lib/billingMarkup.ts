@@ -1,3 +1,5 @@
+import { isFreeRouterId } from './llm/freeModels.js';
+
 /** 100 means the user is charged twice the provider price. */
 export const DEFAULT_MARKUP_PERCENT = 100;
 export const MARKUP_PROVIDERS = ['bedrock', 'openrouter', 'image'] as const;
@@ -14,7 +16,7 @@ export function markedPerMillion(value: number, percent: number): number {
 
 /** Most specific row wins. A free model and a missing table both stay predictable. */
 export function percentFromTable(table: Map<string, number>, input: { source: string; model: string; operation?: string }): number {
-	if (input.model.endsWith(':free')) { return 0; }
+	if (isFreeRouterId(input.model)) { return 0; }
 	const provider = input.operation === 'image' ? 'image' : input.source;
 	const model = table.get(`model:${input.model}`);
 	if (model !== undefined) { return model; }

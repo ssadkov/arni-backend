@@ -3,6 +3,8 @@
  * `/chat/completions`; this only decides what `/api/models` offers.
  */
 
+import { PROMO_FREE_MODELS } from './llm/freeModels.js';
+
 /** Upper bound per category (free / paid) in the picker. */
 export const PICKER_LIMIT_PER_CATEGORY = 8;
 
@@ -13,6 +15,7 @@ const MIN_FREE_MODELS = 3;
  * Free OpenRouter models, best first. Verified with Arni tool calls: Nemotron Ultra and
  * North Mini as agent defaults, Nemotron 3.5 Super VL with a real screenshot (2026-10-16),
  * Gemma 4 on file and document tasks (2026-11-10).
+ * Promotional $0 models stay last, so a new chat does not start on them.
  */
 export const PICKER_FREE_MODELS: readonly string[] = [
 	'nvidia/nemotron-3-ultra-550b-a55b:free',
@@ -20,6 +23,7 @@ export const PICKER_FREE_MODELS: readonly string[] = [
 	'nvidia/nemotron-3.5-super-vl:free',
 	'google/gemma-4-31b-it:free',
 	'google/gemma-4-26b-a4b-it:free',
+	...PROMO_FREE_MODELS,
 ];
 
 /**

@@ -1,3 +1,5 @@
+import { isFreeRouterId, isPromoFreeId } from './llm/freeModels.js';
+
 /**
  * Same order as the client's picker (`PREFERRED_FREE_OPENROUTER_MODELS`).
  * Index 0 is the default for a new chat. The backend does not switch away from it.
@@ -269,23 +271,25 @@ export async function trafficByModel(models: readonly string[]): Promise<Map<str
 /**
  * A red free model is replaced by the first green or yellow model in the picker
  * order. Yellow stays. Unknown stays: a failed status check must not move everyone.
- * Paid models are never rewritten.
+ * Paid models are never rewritten. A promotional free model can be replaced by a
+ * `:free` model, and is never chosen as the replacement: its provider may retain prompts.
  */
 export function chooseRoutedModel(requested: string, lights: ReadonlyMap<string, TrafficLight>, candidates: readonly string[] = WATCHED_FREE_MODELS): { model: string; routedFrom: string | null } {
-	if (!requested.endsWith(':free') || lights.get(requested) !== 'red') {
+	if (!isFreeRouterId(requested) || lights.get(requested) !== 'red') {
 		return { model: requested, routedFrom: null };
 	}
-	const healthy = candidates.find(model => {
+	const pool = candidates.filter(model => !isPromoFreeId(model));
+	const healthy = pool.find(model => {
 		const light = lights.get(model);
 		return model !== requested && (light === 'green' || light === 'yellow');
-	}) ?? candidates.find(model => model !== requested && lights.get(model) === 'unknown');
+	}) ?? pool.find(model => model !== requested && lights.get(model) === 'unknown');
 	return healthy
 		? { model: healthy, routedFrom: requested }
 		: { model: requested, routedFrom: null };
 }
 
 export async function routeFreeModel(requested: string, candidates: readonly string[] = WATCHED_FREE_MODELS): Promise<{ model: string; routedFrom: string | null }> {
-	if (!requested.endsWith(':free')) {
+	if (!isFreeRouterId(requested)) {
 		return { model: requested, routedFrom: null };
 	}
 	const lights = await trafficByModel([requested, ...candidates]);
@@ -298,8 +302,8 @@ export async function probeModel(model: string): Promise<{ status: number; ok: b
 	if (!headers) {
 		return { status: 0, ok: false, error: 'OPENROUTER_API_KEY is not set', reply: null };
 	}
-	if (!model.endsWith(':free')) {
-		return { status: 0, ok: false, error: 'Live probes are limited to :free models', reply: null };
+	if (!isFreeRouterId(model)) {
+		return { status: 0, ok: false, error: 'Live probes are limited to free models', reply: null };
 	}
 
 	try {

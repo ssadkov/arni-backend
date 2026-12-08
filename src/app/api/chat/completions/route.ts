@@ -28,6 +28,7 @@ import { usageStream } from '@/lib/usageStream';
 import { MAX_CHAT_BYTES, screenshotCount } from '@/lib/llm/vision';
 import { usageCostMicros } from '@/lib/budgetPolicy';
 import { modelCapabilities } from '@/lib/llm/modelCapabilities';
+import { isFreeRouterId } from '@/lib/llm/freeModels.js';
 import { freeRequestBody, routerCatalog, routerModel, zeroPrice } from '@/lib/llm/openRouterCatalog';
 import { requestClient } from '@/lib/requestClient';
 import { retryEmptyStream } from '@/lib/llm/emptyStreamRetry';
@@ -156,7 +157,7 @@ export async function POST(req: NextRequest) {
       }
       body.model = TRIAL_MODEL;
     }
-    const isFreeModel = provider === 'openrouter' && typeof body.model === 'string' && body.model.endsWith(':free');
+    const isFreeModel = provider === 'openrouter' && typeof body.model === 'string' && isFreeRouterId(body.model);
     if (provider === 'openrouter' && !geminiPick) {
       await routerModel(body.model, images > 0);
       if (isFreeModel) { body.provider = { max_price: { prompt: 0, completion: 0, request: 0 }, require_parameters: true }; }
@@ -165,7 +166,7 @@ export async function POST(req: NextRequest) {
     trackedModel = typeof body.model === 'string' && body.model ? body.model : 'unknown';
 
     // Paid OpenRouter models are disabled: Arni pays for them in cash. Paid usage goes
-    // through Bedrock (AWS credits); OpenRouter serves only :free variants and DeepSeek (test and paying accounts).
+    // through Bedrock (AWS credits). OpenRouter serves :free variants, reviewed $0 promo models, and DeepSeek (test and paying accounts).
     if (provider === 'openrouter' && !isFreeModel && !trialPick && !paidDeepSeek) {
       const message = 'Платные модели OpenRouter отключены. Выберите модель AWS Bedrock или бесплатную модель.';
       await track(403, message);
