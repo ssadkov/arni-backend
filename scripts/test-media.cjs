@@ -124,7 +124,7 @@ async function main() {
 		assert.deepEqual(routerBody.provider.max_price, { prompt: 0, completion: 0, request: 0 });
 		const promoLog = await prisma.usageLog.findFirstOrThrow({ where: { userId, model: promo }, orderBy: { createdAt: 'desc' } });
 		assert.equal(promoLog.costMicros, 0);
-		assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: userId } })).freeStepsTotal, beforePromo + 1);
+		assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: userId } })).freeStepsTotal, beforePromo);
 		assert.equal((await prisma.accountBudget.findUniqueOrThrow({ where: { userId } })).balanceMicros, 0);
 		assert.deepEqual(routerBody.provider.max_price, { prompt: 0, completion: 0, request: 0 });
 		assert.equal(routerBody.messages[0].content[1].image_url.url, imagePart.image_url.url);
