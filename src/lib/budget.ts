@@ -1,6 +1,7 @@
 import type { AccountBudget, BudgetWallet, Prisma } from '@prisma/client';
 import prisma from '@/lib/prisma';
 import { costMicros, usageCostMicros, currentWindow, staleReservationCutoff, FIVE_HOURS_MS, WEEK_MS, MAX_CONCURRENT_RESERVATIONS, type OpenRouterResponseMetadata, type ReportedUsage } from './budgetPolicy';
+import { isFreeRouterId } from './llm/freeModels.js';
 import { applyMarkup } from './billingMarkup';
 import { bonusSnapshot, bonusWindows, deepSeekBonusEnabled, DEEPSEEK_BONUS_KIND, DEEPSEEK_BONUS_LEDGER } from './deepSeekBonus';
 import { PAID_DEEPSEEK_MODEL } from './llm/trialModel';
@@ -132,7 +133,7 @@ export async function settleBudget(id: string, usage: ReportedUsage | null, reje
 		// The feature flag only gates new reserves, so disabling it cannot strand funds.
 		const wallet = reservation.walletId ? await lockWallet(tx, reservation.walletId) : null;
 		// Free-model fallback preserves the zero tariff while recording the model that served it.
-		const billedModel = reservation.source === 'openrouter' && reservation.model.endsWith(':free') && servedModel?.endsWith(':free')
+		const billedModel = reservation.source === 'openrouter' && isFreeRouterId(reservation.model) && servedModel && isFreeRouterId(servedModel)
 			? servedModel : reservation.model;
 		const percent = reservation.markupPercent || 0;
 		const catalog = usage ? usageCostMicros(usage, reservation.inputPerMillion, reservation.outputPerMillion,

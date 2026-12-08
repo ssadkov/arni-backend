@@ -24,3 +24,15 @@ test('routing skips a red refused model and takes the next healthy one', () => {
 	const lights = new Map([['busy:free', 'red'], ['refused:free', 'red'], ['ok:free', 'green']] as const);
 	assert.deepEqual(chooseRoutedModel('busy:free', lights, ['refused:free', 'ok:free']), { model: 'ok:free', routedFrom: 'busy:free' });
 });
+
+test('a red promo model fails over to a :free model, and a :free model never fails over to it', () => {
+	const promo = 'stealth/tinsel-alpha';
+	assert.deepEqual(
+		chooseRoutedModel(promo, new Map([[promo, 'red'], ['ok:free', 'green']]), [promo, 'ok:free']),
+		{ model: 'ok:free', routedFrom: promo },
+	);
+	assert.deepEqual(
+		chooseRoutedModel('busy:free', new Map([['busy:free', 'red'], [promo, 'green'], ['ok:free', 'yellow']]), [promo, 'ok:free']),
+		{ model: 'ok:free', routedFrom: 'busy:free' },
+	);
+});

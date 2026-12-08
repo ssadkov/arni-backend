@@ -23,9 +23,14 @@ assert.equal(routerCacheMode('anthropic/claude-3-haiku'), undefined);
 assert.equal(routerCacheMode('anthropic/claude-haiku-4.5'), 'explicit');
 assert.equal(validUsage({ prompt_tokens: 100, completion_tokens: 10, prompt_tokens_details: { cached_tokens: 20, cache_write_tokens: 30 } }).prompt_tokens_details.cache_creation_input_tokens, 30);
 assert.equal(zeroPrice({ id: 'fake/model:free', pricing: { prompt: '1', completion: '0' } }), false);
+assert.equal(zeroPrice({ id: 'stealth/tinsel-alpha', pricing: { prompt: '0', completion: '0' } }), true);
+assert.equal(zeroPrice({ id: 'stealth/tinsel-alpha', pricing: { prompt: '0.000001', completion: '0' } }), false);
+assert.equal(zeroPrice({ id: 'vendor/surprise', pricing: { prompt: '0', completion: '0' } }), false);
 const routed = chooseRoutedModel('broken/vision:free', new Map([['broken/vision:free', 'red'], ['text:free', 'green'], ['vision:free', 'green']]), ['vision:free']);
 assert.equal(routed.model, 'vision:free');
 assert.equal(chooseRoutedModel('broken/vision:free', new Map([['broken/vision:free', 'red'], ['vision:free', 'unknown']]), ['vision:free']).model, 'vision:free');
+assert.equal(chooseRoutedModel('stealth/tinsel-alpha', new Map([['stealth/tinsel-alpha', 'red'], ['vision:free', 'green']]), ['stealth/tinsel-alpha', 'vision:free']).model, 'vision:free');
+assert.equal(chooseRoutedModel('broken/vision:free', new Map([['broken/vision:free', 'red'], ['stealth/tinsel-alpha', 'green'], ['vision:free', 'yellow']]), ['stealth/tinsel-alpha', 'vision:free']).model, 'vision:free');
 console.log('PASS explicit cache markers, provider-specific capability, cache usage normalization, zero-price validation and vision-safe fallback');
 
 (async () => {
@@ -34,6 +39,7 @@ console.log('PASS explicit cache markers, provider-specific capability, cache us
 		{ id: 'loops/model:free', supported_parameters: ['tools', 'reasoning'], reasoning: { mandatory: false } },
 		{ id: 'always/thinks:free', supported_parameters: ['tools', 'reasoning'], reasoning: { mandatory: true } },
 		{ id: 'plain/model:free', supported_parameters: ['tools'] },
+		{ id: 'stealth/tinsel-alpha', supported_parameters: ['tools', 'reasoning'], reasoning: { mandatory: true }, pricing: { prompt: '0', completion: '0' } },
 	];
 	global.fetch = async () => ({ ok: true, json: async () => ({ data: catalog }) });
 	const body = { model: 'loops/model:free', messages: [] };
@@ -43,6 +49,7 @@ console.log('PASS explicit cache markers, provider-specific capability, cache us
 	assert.equal('reasoning' in await freeRequestBody({ model: 'plain/model:free' }), false);
 	const paid = { model: 'vendor/paid', reasoning: { effort: 'high' } };
 	assert.equal(await freeRequestBody(paid), paid);
+	assert.equal('reasoning' in await freeRequestBody({ model: 'stealth/tinsel-alpha', reasoning: { enabled: false } }), false);
 	console.log('PASS free models run without reasoning unless it is mandatory');
 
 	const sse = (...events) => new Response(new ReadableStream({ start(controller) {

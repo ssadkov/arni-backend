@@ -1,4 +1,5 @@
 import prisma from '@/lib/prisma';
+import { isFreeRouterId } from '@/lib/llm/freeModels.js';
 import {
 	fetchModelEndpointStatus,
 	fetchOpenRouterKeyStatus,
@@ -195,7 +196,7 @@ export default async function ModelsPage({
 
 	const probeAllowed = typeof requestedProbe === 'string'
 		&& MODEL_ID.test(requestedProbe)
-		&& requestedProbe.endsWith(':free')
+		&& isFreeRouterId(requestedProbe)
 		&& watched.includes(requestedProbe);
 	const probe = probeAllowed ? await probeModel(requestedProbe) : null;
 
@@ -337,7 +338,7 @@ export default async function ModelsPage({
 										<td className="px-4 py-3 text-sm text-gray-700">{formatUptime(status.uptimeLast30m)}</td>
 										<td className="px-4 py-3 text-sm text-gray-700">{formatUptime(status.uptimeLast1d)}</td>
 										<td className="px-4 py-3 text-right">
-											{status.model.endsWith(':free') && (
+											{isFreeRouterId(status.model) && (
 												<form>
 													<input type="hidden" name="probe" value={status.model} />
 													<button className="text-sm text-indigo-600 hover:text-indigo-800" type="submit">Probe</button>

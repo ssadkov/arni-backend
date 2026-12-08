@@ -4,6 +4,7 @@ import { costMicros } from './budgetPolicy';
 import { screenshotCount, supportsScreenshots, conservativeInputTokenBound } from './llm/vision';
 import { FREE_MAX_OUTPUT_TOKENS, managedOutputLimit, modelCapabilities } from './llm/modelCapabilities';
 import { countBedrockInput } from './llm/bedrock';
+import { isFreeRouterId } from './llm/freeModels.js';
 import { routerModel, routerCacheMode, type RouterModel } from './llm/openRouterCatalog';
 import { isDeepSeekPick, PAID_DEEPSEEK_MODEL, TRIAL_MAX_OUTPUT_TOKENS, trialProvider } from './llm/trialModel';
 import { pruneScreenshots } from './llm/screenshotHistory';
@@ -33,7 +34,7 @@ export function managedBody(body: BudgetBody, allowImages = false): BudgetBody {
 	// Free models cost nothing per token, and long reasoning must not end before the tool call.
 	const model = typeof body.model === 'string' ? body.model : '';
 	// DeepSeek thinks before it acts; 16K ran out before the tool call (2026-11-20).
-	const outputLimit = isDeepSeekPick(model) ? TRIAL_MAX_OUTPUT_TOKENS : model.endsWith(':free') ? FREE_MAX_OUTPUT_TOKENS : managedOutputLimit(model);
+	const outputLimit = isDeepSeekPick(model) ? TRIAL_MAX_OUTPUT_TOKENS : isFreeRouterId(model) ? FREE_MAX_OUTPUT_TOKENS : managedOutputLimit(model);
 	// DeepSeek ignores the client's limit: Arni Lite always asks for 4096, and reasoning alone can use that up.
 	const requested = isDeepSeekPick(model) ? outputLimit : body.max_completion_tokens ?? body.max_tokens ?? outputLimit;
 	if (allowImages) { screenshotCount(body.messages); }
@@ -60,7 +61,7 @@ export async function budgetPrice(body: BudgetBody, source: string, model: strin
 		}
 		input = row.inputPerMillion;
 		output = row.outputPerMillion;
-	} else if (!model.endsWith(':free')) {
+	} else if (!isFreeRouterId(model)) {
 		const row = await routerModel(model);
 		contextWindow = routerContextWindow(row) ?? contextWindow;
 		const price = row.pricing;

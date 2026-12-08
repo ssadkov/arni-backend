@@ -1,4 +1,5 @@
 import { BudgetError } from '../budget';
+import { isFreeRouterId } from './freeModels.js';
 
 export type RouterModel = {
 	id: string; name: string; context_length?: number;
@@ -28,20 +29,20 @@ export async function routerCatalog(): Promise<RouterModel[]> {
 }
 
 export function zeroPrice(model: RouterModel): boolean {
-	return model.id.endsWith(':free') && model.pricing?.prompt != null && model.pricing.completion != null
+	return isFreeRouterId(model.id) && model.pricing?.prompt != null && model.pricing.completion != null
 		&& [model.pricing.prompt, model.pricing.completion, model.pricing.request ?? '0', model.pricing.image ?? '0'].every(price => Number(price) === 0);
 }
 
 export async function routerModel(id: string, images = false): Promise<RouterModel> {
 	const model = (await routerCatalog()).find(row => row.id === id);
-	if (!model || id.endsWith(':free') && !zeroPrice(model)) { throw new BudgetError('model_unavailable', 'Модель отсутствует в текущем каталоге. Обновите список моделей.', 400); }
+	if (!model || isFreeRouterId(id) && !zeroPrice(model)) { throw new BudgetError('model_unavailable', 'Модель отсутствует в текущем каталоге. Обновите список моделей.', 400); }
 	if (images && !model.architecture?.input_modalities?.includes('image')) { throw new BudgetError('vision_unavailable', 'Выбранная модель не поддерживает изображения. Выберите vision-модель.', 400); }
 	return model;
 }
 
 /** Cache controls are provider-specific; never send them to unverified Qwen snapshots. */
 export function routerCacheMode(id: string): 'explicit' | 'automatic' | undefined {
-	if (id.endsWith(':free')) { return undefined; }
+	if (isFreeRouterId(id)) { return undefined; }
 	if (['anthropic/claude-haiku-4.5', 'anthropic/claude-sonnet-4.5', 'anthropic/claude-sonnet-4.6', 'anthropic/claude-opus-4.5', 'anthropic/claude-opus-4.6',
 		'deepseek/deepseek-v3.2', 'qwen/qwen3-max', 'qwen/qwen-plus', 'qwen/qwen3.6-plus', 'qwen/qwen3-coder-plus', 'qwen/qwen3-coder-flash'].includes(id)) { return 'explicit'; }
 	if (/^openai\/(?:gpt-(?:4o|4\.1|[56])|o[134](?:-|$))/.test(id)
@@ -55,7 +56,7 @@ export function routerCacheMode(id: string): 'explicit' | 'automatic' | undefine
  * for free models that allow it; models with mandatory reasoning keep it.
  */
 export async function freeRequestBody<T extends { model?: unknown; reasoning?: unknown }>(body: T): Promise<T> {
-	if (typeof body.model !== 'string' || !body.model.endsWith(':free')) { return body; }
+	if (typeof body.model !== 'string' || !isFreeRouterId(body.model)) { return body; }
 	const model = (await routerCatalog()).find(row => row.id === body.model);
 	if (!model?.supported_parameters?.includes('reasoning') || model.reasoning?.mandatory) {
 		const { reasoning: _reasoning, ...rest } = body;

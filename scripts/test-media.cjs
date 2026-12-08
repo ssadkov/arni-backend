@@ -116,9 +116,19 @@ async function main() {
 		const request = selected => new NextRequest('http://localhost/api/chat/completions', { method: 'POST', headers: { ...headers, 'X-Arni-Chat-Id': 'mixed-test' }, body: JSON.stringify({ model: selected, messages: [{ role: 'user', content: [{ type: 'text', text: 'Inspect frame' }, imagePart] }], max_tokens: 50 }) });
 		await prisma.accountBudget.update({ where: { userId }, data: { enabled: false, balanceMicros: 0, validUntil: new Date(0) } });
 		const free = await post(request('test/vision:free')); assert.equal(free.status, 200); await free.json();
+		const promo = 'stealth/tinsel-alpha';
+		assert.ok(models.some(row => row.id === promo && row.arni_free), 'a $0 promo model is listed as free');
+		const beforePromo = (await prisma.user.findUniqueOrThrow({ where: { id: userId } })).freeStepsTotal;
+		const promoResponse = await post(request(promo)); assert.equal(promoResponse.status, 200); await promoResponse.json();
+		assert.equal(routerBody.model, promo);
+		assert.deepEqual(routerBody.provider.max_price, { prompt: 0, completion: 0, request: 0 });
+		const promoLog = await prisma.usageLog.findFirstOrThrow({ where: { userId, model: promo }, orderBy: { createdAt: 'desc' } });
+		assert.equal(promoLog.costMicros, 0);
+		assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: userId } })).freeStepsTotal, beforePromo + 1);
+		assert.equal((await prisma.accountBudget.findUniqueOrThrow({ where: { userId } })).balanceMicros, 0);
 		assert.deepEqual(routerBody.provider.max_price, { prompt: 0, completion: 0, request: 0 });
 		assert.equal(routerBody.messages[0].content[1].image_url.url, imagePart.image_url.url);
-		const log = await prisma.usageLog.findFirstOrThrow({ where: { userId, chatId: 'mixed-test' } });
+		const log = await prisma.usageLog.findFirstOrThrow({ where: { userId, chatId: 'mixed-test', model: 'test/vision:free' } });
 		assert.deepEqual([log.model, log.imageCount, log.costMicros, log.accounting], ['test/vision:free', 1, 0, 'reported']);
 		assert.equal((await prisma.accountBudget.findUniqueOrThrow({ where: { userId } })).balanceMicros, 0);
 		assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: userId } })).llmProvider, 'BEDROCK');
@@ -139,7 +149,10 @@ async function main() {
 		assert.equal((await prisma.accountBudget.findUniqueOrThrow({ where: { userId } })).balanceMicros, 2_000_000);
 		routerMode = 'success';
 		const publicList = await require('../src/app/api/models/route.ts').GET(new NextRequest('http://localhost/api/models'));
-		assert.ok((await publicList.json()).data.every(row => row.id.endsWith(':free')));
+		const { isFreeRouterId } = require('../src/lib/llm/freeModels.js');
+		const publicModels = (await publicList.json()).data;
+		assert.ok(publicModels.every(row => isFreeRouterId(row.id)));
+		assert.ok(publicModels.some(row => row.id === 'stealth/tinsel-alpha'));
 	});
 	await check('Opus 4.6 reserves by counted tokens, falls back to bytes, and refuses history over its window', async () => {
 		const opus = 'global.anthropic.claude-opus-4-6-v1';
