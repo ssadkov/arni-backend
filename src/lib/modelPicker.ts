@@ -15,10 +15,12 @@ const MIN_FREE_MODELS = 3;
  * Free OpenRouter models, best first. Verified with Arni tool calls: Nemotron Ultra and
  * North Mini as agent defaults, Nemotron 3.5 Super VL with a real screenshot (2026-10-16),
  * Gemma 4 on file and document tasks (2026-11-10).
- * Promotional $0 models stay last, so a new chat does not start on them.
+ * Muse Ember 1.1 is a normal :free coding model (2026-12-09). It stays behind Nemotron,
+ * so a new chat does not start on it. Promotional $0 models stay last.
  */
 export const PICKER_FREE_MODELS: readonly string[] = [
 	'nvidia/nemotron-3-ultra-550b-a55b:free',
+	'meta/muse-ember-1.1:free',
 	'cohere/north-mini-code:free',
 	'nvidia/nemotron-3.5-super-vl:free',
 	'google/gemma-4-31b-it:free',
