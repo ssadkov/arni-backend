@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { decryptJWT } from '@/lib/jwt';
-import prisma from '@/lib/prisma';
 import { accountPayload } from '@/lib/freeSteps';
 import { budgetSnapshot } from '@/lib/budget';
-import { readDeepSeekBonus } from '@/lib/deepSeekBonus';
+import { readAccount } from '@/lib/accountRead';
 import { billingRates } from '@/lib/billingCurrency';
 import { webCorsHeaders, webOptions } from '@/lib/webCors';
 
@@ -28,28 +27,18 @@ export async function GET(req: NextRequest) {
 		return NextResponse.json({ error: 'Invalid Token' }, { status: 401, headers });
 	}
 
-	const user = await prisma.user.findUnique({
-		where: { id: userId },
-		include: {
-			identities: {
-				where: { provider: { in: ['yandex', 'google', 'vk'] } },
-				select: { provider: true },
-				distinct: ['provider'],
-			},
-		},
-	});
-	if (!user) {
+	const account = await readAccount(userId);
+	if (!account) {
 		return NextResponse.json({ error: 'User not found' }, { status: 404, headers });
 	}
+	const { user, providers, budget, wallet } = account;
 	if (user.isBanned) {
 		return NextResponse.json({ error: 'Account is blocked' }, { status: 403, headers });
 	}
 
-	const [budget, rates, wallet] = await Promise.all([
-		prisma.accountBudget.findUnique({ where: { userId } }), billingRates(), readDeepSeekBonus(userId),
-	]);
+	const rates = await billingRates();
 	// Desktop tokens don't record the sign-in provider. Show it only for an unambiguous linked identity.
-	const authProvider = user.identities.length === 1 ? user.identities[0].provider : null;
+	const authProvider = providers.length === 1 ? providers[0] : null;
 	return NextResponse.json({ user: { ...accountPayload(user), authProvider, budget: budget ? budgetSnapshot(budget, new Date(), wallet) : null, billingRates: rates } }, {
 		headers: { 'Cache-Control': 'no-store', ...headers },
 	});
