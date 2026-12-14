@@ -2,6 +2,9 @@ import type { Prisma } from '@prisma/client';
 import prisma from '@/lib/prisma';
 import { deepSeekBonusEnabled, grantDeepSeekBonus } from './deepSeekBonus';
 import { billingRates } from '@/lib/billingCurrency';
+import { resolvePaidProduct, type PlanId } from './tariffs';
+import { applyTariffPurchase } from './tariffAccount';
+import { AMAZON_BONUS_KIND, TARIFF_PERIOD_KIND, tariffRefundEffect } from './tariffPeriod';
 
 /** Paid balance does not expire. Admin grants still use their own term until the first payment. */
 export const PAID_UNTIL = new Date('2099-01-01T00:00:00.000Z');
@@ -109,10 +112,18 @@ export async function handlePaymentNotice(input: PaymentNoticeInput, rubPerUsd?:
 	}
 	const currency = (input.currency?.trim() || 'RUB').toUpperCase();
 	if (currency !== 'RUB') { throw new PaymentNoticeError(400, 'VALIDATION_ERROR', 'Ожидается сумма в RUB'); }
-	const product = checkoutProductId();
-	if (!product) { throw new PaymentNoticeError(503, 'BILLING_PRODUCT_NOT_CONFIGURED', 'BILLING_CHECKOUT_PRODUCT_TOPUP не задан'); }
-	if (!productIds(input).includes(product)) {
-		throw new PaymentNoticeError(400, 'UNKNOWN_RATE', `Товар idRate=${input.idRate} не является пополнением Arni`);
+	const paid = productIds(input).map(id => resolvePaidProduct(id)).find(item => item != null) ?? null;
+	if (!paid) {
+		throw new PaymentNoticeError(400, 'UNKNOWN_RATE', `Товар idRate=${input.idRate} не является оплатой Arni`);
+	}
+	if (paid.kind === 'plan' && !paid.plan.forSale) {
+		throw new PaymentNoticeError(400, 'PLAN_NOT_FOR_SALE', 'Этот тариф пока не продаётся');
+	}
+	if (paid.kind === 'plan') {
+		const expected = paid.term === 'year' ? paid.plan.yearKopecks : paid.plan.monthKopecks;
+		if (Math.round(parseAmount(input.accountSum) * 100) !== expected) {
+			throw new PaymentNoticeError(400, 'AMOUNT_MISMATCH', 'Сумма не совпадает с ценой тарифа');
+		}
 	}
 	const amount = parseAmount(input.accountSum);
 	const amountKopecks = Math.round(amount * 100);
@@ -135,9 +146,13 @@ export async function handlePaymentNotice(input: PaymentNoticeInput, rubPerUsd?:
 		};
 		if (!existing) {
 			const creditedMicros = !testMode && status === 'PAID' ? rublesToMicros(amount, rate) : 0;
-			if (creditedMicros > BALANCE_CAP_MICROS) { throw new PaymentNoticeError(409, 'BALANCE_LIMIT', 'Сумма пополнения больше допустимого остатка'); }
+			if (paid.kind === 'topup' && creditedMicros > BALANCE_CAP_MICROS) { throw new PaymentNoticeError(409, 'BALANCE_LIMIT', 'Сумма пополнения больше допустимого остатка'); }
 			await tx.paymentNotice.create({ data: { idAccount, ...data, rubPerUsd: creditedMicros ? rate : null, creditedMicros } });
-			if (creditedMicros) { await credit(tx, userId, idAccount, creditedMicros, amountKopecks, rate); }
+			if (creditedMicros && paid.kind === 'topup') { await credit(tx, userId, idAccount, creditedMicros, amountKopecks, rate); }
+			if (creditedMicros && paid.kind === 'plan') {
+				const monthMicros = rublesToMicros(paid.plan.monthKopecks / 100, rate);
+				await applyTariffPurchase(tx, userId, paid.plan, paid.term, idAccount, monthMicros);
+			}
 			return { ok: true as const, paymentId: idAccount, status: creditedMicros ? 'PAID' : status, created: true };
 		}
 		if (existing.userId !== userId) { throw new PaymentNoticeError(409, 'ACCOUNT_CONFLICT', 'Счёт уже привязан к другому пользователю'); }
@@ -145,10 +160,14 @@ export async function handlePaymentNotice(input: PaymentNoticeInput, rubPerUsd?:
 		let creditedMicros = existing.creditedMicros;
 		if (!testMode && !existing.testMode && status === 'PAID' && existing.creditedMicros === 0 && existing.status !== 'REFUNDED') {
 			creditedMicros = rublesToMicros(amount, rate);
-			await credit(tx, userId, idAccount, creditedMicros, amountKopecks, rate);
+			if (paid.kind === 'topup') { await credit(tx, userId, idAccount, creditedMicros, amountKopecks, rate); }
+			if (paid.kind === 'plan') {
+				await applyTariffPurchase(tx, userId, paid.plan, paid.term, idAccount, rublesToMicros(paid.plan.monthKopecks / 100, rate));
+			}
 			nextStatus = 'PAID';
 		} else if (!testMode && !existing.testMode && status === 'REFUNDED' && existing.status === 'PAID' && existing.creditedMicros > 0) {
-			await refund(tx, userId, idAccount, existing.creditedMicros);
+			if (paid.kind === 'plan') { await refundTariff(tx, userId, idAccount, paid.plan.id, paid.term); }
+			else { await refund(tx, userId, idAccount, existing.creditedMicros); }
 			nextStatus = 'REFUNDED';
 		} else {
 			nextStatus = existing.status === 'PAID' || existing.status === 'REFUNDED' ? existing.status : status;
@@ -179,10 +198,39 @@ async function credit(tx: Prisma.TransactionClient, userId: string, idAccount: s
 	}
 }
 
-async function refund(tx: Prisma.TransactionClient, userId: string, idAccount: string, micros: number) {
-	await tx.accountBudget.update({ where: { userId }, data: { balanceMicros: { decrement: micros } } });
+async function refundTariff(tx: Prisma.TransactionClient, userId: string, idAccount: string, planId: PlanId, term: 'month' | 'year') {
+	const now = new Date();
+	const budget = await tx.accountBudget.findUnique({ where: { userId } });
+	const effect = tariffRefundEffect({
+		planId: (budget?.planId as PlanId | null) ?? null,
+		paidUntil: budget?.paidUntil ?? null,
+		periodEndsAt: budget?.periodEndsAt ?? null,
+		periodInvoiceId: budget?.periodInvoiceId ?? null,
+	}, idAccount, planId, term, now);
+	if (effect.action === 'stop') {
+		await tx.budgetWallet.updateMany({
+			where: { userId, kind: { in: [TARIFF_PERIOD_KIND, AMAZON_BONUS_KIND] } },
+			data: { balanceMicros: 0 },
+		});
+		await tx.accountBudget.update({
+			where: { userId },
+			data: { planId: null, paidUntil: now, periodEndsAt: now, periodInvoiceId: null },
+		});
+	} else if (effect.action === 'shorten') {
+		await tx.accountBudget.update({ where: { userId }, data: { paidUntil: effect.paidUntil } });
+	}
 	await tx.budgetEntry.create({ data: {
-		userId, key: `payment-refund:${idAccount}`, kind: 'payment_refund', amountMicros: -micros, externalId: idAccount,
+		userId, key: `payment-refund:${idAccount}`, kind: 'payment_refund', amountMicros: 0, externalId: idAccount,
+		note: `Возврат тарифа ${idAccount}`,
+	} });
+}
+
+async function refund(tx: Prisma.TransactionClient, userId: string, idAccount: string, micros: number) {
+	const budget = await tx.accountBudget.findUnique({ where: { userId } });
+	const take = Math.min(micros, Math.max(0, budget?.balanceMicros ?? 0));
+	await tx.accountBudget.update({ where: { userId }, data: { balanceMicros: { decrement: take } } });
+	await tx.budgetEntry.create({ data: {
+		userId, key: `payment-refund:${idAccount}`, kind: 'payment_refund', amountMicros: -take, externalId: idAccount,
 		note: `Возврат счёта ${idAccount}`,
 	} });
 }

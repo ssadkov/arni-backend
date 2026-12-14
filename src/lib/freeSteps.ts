@@ -1,8 +1,7 @@
 import prisma from '@/lib/prisma';
+import { freeDailyStepLimit } from './freeStepLimit';
 
-// Один шаг — один запрос модели. Задача вроде «Змейки» занимает 10–30 шагов.
-// Лимит бережёт общую дневную квоту OpenRouter на :free-модели.
-export const FREE_DAILY_STEP_LIMIT = 150;
+export { freeDailyStepLimit } from './freeStepLimit';
 
 export type FreeStepSnapshot = {
 	used: number;
@@ -32,10 +31,11 @@ export function freeStepSnapshot(
 	now = new Date(),
 ): FreeStepSnapshot {
 	const used = user.freeStepsDay === utcDayKey(now) ? user.freeStepsToday : 0;
+	const limit = freeDailyStepLimit(now);
 	return {
 		used,
-		limit: FREE_DAILY_STEP_LIMIT,
-		remaining: Math.max(0, FREE_DAILY_STEP_LIMIT - used),
+		limit,
+		remaining: Math.max(0, limit - used),
 		resetsAt: nextUtcMidnightIso(now),
 		total: user.freeStepsTotal,
 	};
@@ -82,6 +82,7 @@ function snapshotFromRow(row: StepRow, now = new Date()): FreeStepSnapshot {
 /** Атомарно занимает один бесплатный шаг. null — дневной лимит уже исчерпан. */
 export async function reserveFreeStep(userId: string, now = new Date()): Promise<FreeStepSnapshot | null> {
 	const day = utcDayKey(now);
+	const limit = freeDailyStepLimit(now);
 	const rows = await prisma.$queryRaw<Array<{ freeStepsToday: number; freeStepsTotal: number }>>`
 		UPDATE "User"
 		SET
@@ -94,7 +95,7 @@ export async function reserveFreeStep(userId: string, now = new Date()): Promise
 		WHERE "id" = ${userId}
 			AND (
 				"freeStepsDay" IS DISTINCT FROM ${day}
-				OR "freeStepsToday" < ${FREE_DAILY_STEP_LIMIT}
+				OR "freeStepsToday" < ${limit}
 			)
 		RETURNING "freeStepsToday", "freeStepsTotal"
 	`;
@@ -105,8 +106,8 @@ export async function reserveFreeStep(userId: string, now = new Date()): Promise
 	const used = Number(row.freeStepsToday);
 	return {
 		used,
-		limit: FREE_DAILY_STEP_LIMIT,
-		remaining: Math.max(0, FREE_DAILY_STEP_LIMIT - used),
+		limit,
+		remaining: Math.max(0, limit - used),
 		resetsAt: nextUtcMidnightIso(now),
 		total: Number(row.freeStepsTotal),
 	};
@@ -128,9 +129,10 @@ export async function releaseFreeStep(userId: string, now = new Date()): Promise
 	`;
 	const row = rows[0];
 	if (!row) {
+		const limit = freeDailyStepLimit(now);
 		return {
-			used: FREE_DAILY_STEP_LIMIT,
-			limit: FREE_DAILY_STEP_LIMIT,
+			used: limit,
+			limit,
 			remaining: 0,
 			resetsAt: nextUtcMidnightIso(now),
 			total: 0,

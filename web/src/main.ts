@@ -466,7 +466,7 @@ function renderApp() {
               <button id="send" class="primary send-button" type="submit" aria-label="Отправить">${icon('send')}<span>Отправить</span></button>
             </div>
             <div id="image-gen-picker" class="image-gen-picker" hidden>
-              <p class="image-gen-hint muted">Выберите тип картинки. Описание лучше на английском — русский Stability сейчас отклоняет. Сервер не угадывает модель сам.</p>
+              <p class="image-gen-hint muted">Выберите тип картинки. Цена на кнопке — до отправки. Сервер не подменяет модель сам. У простых картинок описание лучше на английском.</p>
               <div id="image-gen-options" class="image-gen-options" role="radiogroup" aria-label="Модель изображения"></div>
             </div>
             <p id="status" class="composer-status" role="status" hidden></p>

@@ -2,7 +2,6 @@ import { after, NextRequest, NextResponse } from 'next/server';
 import { decryptJWT } from '@/lib/jwt';
 import prisma from '@/lib/prisma';
 import {
-  FREE_DAILY_STEP_LIMIT,
   freeStepHeaders,
   freeStepSnapshot,
   releaseFreeStep,
@@ -39,7 +38,7 @@ function freeLimitResponse(snapshot: FreeStepSnapshot) {
   return NextResponse.json({
     error: {
       code: 'free_daily_limit',
-      message: `Дневной лимит бесплатных запросов исчерпан (${FREE_DAILY_STEP_LIMIT} шагов агента). Он обновится в ${snapshot.resetsAt.slice(11, 16)} UTC.`,
+      message: `Дневной лимит бесплатных запросов исчерпан (${snapshot.limit} шагов агента). Он обновится в ${snapshot.resetsAt.slice(11, 16)} UTC.`,
       freeSteps: snapshot,
     },
   }, {
