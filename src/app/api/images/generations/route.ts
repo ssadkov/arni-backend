@@ -1,21 +1,23 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { BudgetError } from '@/lib/budget';
 import { chatIdHeader } from '@/lib/chatIdHeader';
-import { generateImage, imageCatalogPublic } from '@/lib/imageGeneration';
+import { generateImage, imageAccess, imageCatalogPublic, offeredImageModels } from '@/lib/imageGeneration';
 import { mediaUser } from '@/lib/mediaAuth';
-import prisma from '@/lib/prisma';
 
 export const maxDuration = 300;
 
 export async function GET(req: NextRequest) {
 	try {
 		const user = await mediaUser(req);
-		const budget = await prisma.accountBudget.findUnique({ where: { userId: user.id } });
-		const enabled = process.env.ARNI_IMAGE_GENERATION_ENABLED === 'true'
-			&& !!process.env.AWS_BEARER_TOKEN_BEDROCK_IMAGES
-			&& !!budget?.enabled
-			&& budget.validUntil > new Date();
-		return NextResponse.json({ enabled, ...imageCatalogPublic() }, {
+		const access = await imageAccess(user.id);
+		const catalog = imageCatalogPublic();
+		const models = offeredImageModels(access);
+		return NextResponse.json({
+			enabled: access.enabled,
+			...catalog,
+			models,
+			costMicros: models[0]?.costMicros ?? catalog.costMicros,
+		}, {
 			headers: { 'Cache-Control': 'private, no-store' },
 		});
 	} catch (error) {

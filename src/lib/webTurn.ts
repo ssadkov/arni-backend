@@ -330,6 +330,7 @@ export async function generateChatImage(
 	prompt: string,
 	aspectRatio: string,
 	model?: string,
+	quality?: string,
 ) {
 	const trimmed = prompt.trim();
 	if (!trimmed || trimmed.length > MESSAGE_LIMIT) {
@@ -341,6 +342,7 @@ export async function generateChatImage(
 		prompt: trimmed,
 		aspect_ratio: aspectRatio || '1:1',
 		...(model ? { model } : {}),
+		...(quality ? { quality } : {}),
 	}, chatId, 'web');
 	const stored = await prisma.mediaGeneration.findFirst({ where: { id: generated.id, userId, status: 'succeeded' } });
 	if (!stored?.image) {

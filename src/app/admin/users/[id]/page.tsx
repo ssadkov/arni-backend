@@ -6,6 +6,7 @@ import UserBudget, { ReconcileReservation } from './UserBudget';
 import DeepSeekBonusGrant from '../DeepSeekBonusGrant';
 import { budgetSnapshot } from '@/lib/budget';
 import { deepSeekBonusConfig, DEEPSEEK_BONUS_LEDGER, readDeepSeekBonus } from '@/lib/deepSeekBonus';
+import { AMAZON_BONUS_KIND, TARIFF_PERIOD_KIND } from '@/lib/tariffPeriod';
 import { billingRates, formatBillingRub } from '@/lib/billingCurrency';
 
 export const dynamic = 'force-dynamic';
@@ -23,7 +24,7 @@ async function readUserCard(id: string) {
 		if (!user) {
 			return null;
 		}
-		const [models, spent, apiUsage, rates, wallet] = await Promise.all([
+		const [models, spent, apiUsage, rates, wallet, periodWallet, amazonWallet] = await Promise.all([
 			prisma.bedrockModel.findMany(),
 			prisma.usageLog.aggregate({
 				where: { userId: id, NOT: { model: { endsWith: ':free' } }, OR: [{ accounting: null }, { accounting: 'legacy' }] },
@@ -32,12 +33,14 @@ async function readUserCard(id: string) {
 			prisma.usageLog.aggregate({ where: { userId: id, accounting: { in: ['reported', 'estimated'] } }, _sum: { costMicros: true, promptTokens: true, completionTokens: true } }),
 			billingRates(),
 			user.budget ? readDeepSeekBonus(id) : null,
+			user.budget ? prisma.budgetWallet.findUnique({ where: { userId_kind: { userId: id, kind: TARIFF_PERIOD_KIND } } }) : null,
+			user.budget ? prisma.budgetWallet.findUnique({ where: { userId_kind: { userId: id, kind: AMAZON_BONUS_KIND } } }) : null,
 		]);
 		const bonusSpends = wallet ? await prisma.usageLog.findMany({
 			where: { userId: id, walletMicros: { gt: 0 }, createdAt: { gte: wallet.createdAt } },
 			orderBy: { createdAt: 'desc' }, take: 20, select: { id: true, createdAt: true, walletMicros: true },
 		}) : [];
-		return { user, models, spent, apiUsage, rates, wallet, bonusSpends };
+		return { user, models, spent, apiUsage, rates, wallet, periodWallet, amazonWallet, bonusSpends };
 	} catch {
 		return 'error' as const;
 	}
@@ -59,7 +62,7 @@ export default async function UserAccessPage({ params }: { params: Promise<{ id:
 	if (!card) {
 		notFound();
 	}
-	const { user, models, spent, apiUsage, rates, wallet, bonusSpends } = card;
+	const { user, models, spent, apiUsage, rates, wallet, periodWallet, amazonWallet, bonusSpends } = card;
 
 	const spentTokens = (spent._sum.promptTokens || 0) + (spent._sum.completionTokens || 0);
 	const grants = new Map(user.modelAccess.map((grant) => [grant.modelId, grant.enabled]));
@@ -88,6 +91,16 @@ export default async function UserAccessPage({ params }: { params: Promise<{ id:
 				<h2 className="text-2xl font-bold text-gray-800 mt-2">{user.email}</h2>
 			</div>
 
+			{periodWallet && <div className="bg-white border rounded-xl p-4">
+				<div className="text-sm text-gray-500">Тариф {user.budget?.planId} · ползунок периода</div>
+				<div className="text-2xl font-mono">{Math.round(100 * periodWallet.balanceMicros / periodWallet.grantedMicros)}%</div>
+				<div className="text-sm">До {periodWallet.expiresAt.toLocaleString('ru-RU', { timeZone: 'Asia/Qyzylorda' })}{user.budget?.paidUntil ? ` · оплачен до ${user.budget.paidUntil.toLocaleDateString('ru-RU')}` : ''}</div>
+			</div>}
+			{amazonWallet && <div className="bg-white border rounded-xl p-4">
+				<div className="text-sm text-gray-500">Бонус Amazon</div>
+				<div className="text-2xl font-mono">{money(amazonWallet.balanceMicros)}</div>
+				<div className="text-sm">из {money(amazonWallet.grantedMicros)} · {amazonWallet.expiresAt <= new Date() ? 'сгорел' : `до ${amazonWallet.expiresAt.toLocaleString('ru-RU', { timeZone: 'Asia/Qyzylorda' })}`}</div>
+			</div>}
 			{budget && <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
 				<div className="bg-white border rounded-xl p-4"><div className="text-sm text-gray-500">Остаток API</div><div className="text-2xl font-mono">{money(budget.balanceMicros)}</div><div className="text-sm">{!budget.enabled ? 'Приостановлен' : budget.expired ? 'Срок истёк' : new Date(budget.validUntil).getUTCFullYear() >= 2099 ? 'Без срока' : `До ${new Date(budget.validUntil).toLocaleString('ru-RU', { timeZone: 'Asia/Qyzylorda' })}`}{budget.limitsEnabled === false ? ' · лимиты сняты' : ''}</div></div>
 				{[ ['5 часов', budget.fiveHour], ['Неделя', budget.weekly] ] .map(([label, value]) => {

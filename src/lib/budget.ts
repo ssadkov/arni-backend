@@ -5,6 +5,9 @@ import { isFreeRouterId } from './llm/freeModels.js';
 import { applyMarkup } from './billingMarkup';
 import { bonusSnapshot, bonusWindows, deepSeekBonusEnabled, DEEPSEEK_BONUS_KIND, DEEPSEEK_BONUS_LEDGER } from './deepSeekBonus';
 import { PAID_DEEPSEEK_MODEL } from './llm/trialModel';
+import { rollTariffAccount } from './tariffAccount';
+import { AMAZON_BONUS_KIND, TARIFF_PERIOD_KIND } from './tariffPeriod';
+import { planAllowsModel, tariffPlan, TOPUP_ONLY_MODELS } from './tariffs';
 
 export class BudgetError extends Error {
 	constructor(public readonly code: string, message: string, public readonly status = 429, public readonly resetsAt?: string) {
@@ -37,20 +40,25 @@ async function lockBudget(tx: Prisma.TransactionClient, userId: string) {
 	return tx.accountBudget.findUniqueOrThrow({ where: { userId } });
 }
 
+export type ImageFunding = 'bonus' | 'period' | 'balance';
 export type UsageMetadata = { requestId?: string; requestedModel?: string; operation?: 'chat' | 'image'; region?: string; unitPriceMicros?: number; imageCount?: number;
-	chatId?: string; cacheReadPerMillion?: number; cacheWritePerMillion?: number; client?: string; markupPercent?: number };
+	chatId?: string; cacheReadPerMillion?: number; cacheWritePerMillion?: number; client?: string; markupPercent?: number;
+	/** Not stored. bonus spends Amazon only, period spends the slider then top-up, balance is the legacy top-up. */
+	imageFunding?: ImageFunding };
 export async function reserveBudget(userId: string, model: string, source: string, reservedMicros: number, inputPerMillion: number, outputPerMillion: number, metadata: UsageMetadata = {}) {
 	if (!Number.isSafeInteger(reservedMicros) || reservedMicros < 0 || reservedMicros > 1_000_000_000
 		|| ![inputPerMillion, outputPerMillion].every(value => Number.isFinite(value) && value >= 0)) {
 		throw new BudgetError('pricing_unavailable', 'Некорректный резерв API.', 503);
 	}
 	// A function killed mid-stream never settles its reservation; without this the user is locked out of paid models.
+	await rollTariffAccount(userId);
 	const stale = await prisma.budgetReservation.findMany({ where: { userId, status: 'pending', createdAt: { lt: staleReservationCutoff(new Date()) } }, select: { id: true } });
 	for (const { id } of stale) {
 		console.warn(`Settling stale budget reservation ${id}`);
 		await settleBudget(id, null);
 	}
 	return prisma.$transaction(async tx => {
+		const { imageFunding, ...storedMetadata } = metadata;
 		const budget = await lockBudget(tx, userId);
 		const now = new Date();
 		const user = await tx.user.findUniqueOrThrow({ where: { id: userId } });
@@ -58,15 +66,34 @@ export async function reserveBudget(userId: string, model: string, source: strin
 		if (!budget.enabled) {
 			throw new BudgetError('access_expired', 'Срок доступа истёк. Пополните баланс в аккаунте.', 403);
 		}
-		const walletCandidate = deepSeekBonusEnabled() && source === 'openrouter' && model === PAID_DEEPSEEK_MODEL && metadata.operation !== 'image'
+		const deepSeek = deepSeekBonusEnabled() && source === 'openrouter' && model === PAID_DEEPSEEK_MODEL && metadata.operation !== 'image';
+		const amazon = imageFunding !== 'period' && imageFunding !== 'balance';
+		const walletCandidate = deepSeek
 			? await tx.budgetWallet.findUnique({ where: { userId_kind: { userId, kind: DEEPSEEK_BONUS_KIND } }, select: { id: true } })
-			: null;
+			: amazon
+				? await tx.budgetWallet.findUnique({ where: { userId_kind: { userId, kind: AMAZON_BONUS_KIND } }, select: { id: true, models: true, expiresAt: true } })
+					.then(row => row && now < row.expiresAt && row.models.includes(model) ? { id: row.id } : null)
+				: null;
 		const wallet = walletCandidate ? await lockWallet(tx, walletCandidate.id) : null;
 		const windows = wallet && now < wallet.expiresAt && wallet.models.includes(model) ? bonusWindows(wallet, now) : null;
 		const walletMicros = wallet && windows
 			? Math.min(reservedMicros, wallet.balanceMicros, windows.fiveHour.remainingMicros, windows.weekly.remainingMicros) : 0;
-		const fromBalance = reservedMicros - walletMicros;
-		const usesBalance = fromBalance > 0 || walletMicros === 0;
+		if (imageFunding === 'bonus' && walletMicros < reservedMicros) {
+			throw new BudgetError('amazon_bonus_empty', 'Бонус Amazon не покрывает эту картинку. Выберите другую модель или дождитесь следующего периода.', 403);
+		}
+		const plan = budget.planId ? tariffPlan(budget.planId) : null;
+		const topupOnly = (TOPUP_ONLY_MODELS as readonly string[]).includes(model);
+		const periodCandidate = plan && !topupOnly && (imageFunding === 'period' || (metadata.operation !== 'image' && planAllowsModel(plan, model)))
+			? await tx.budgetWallet.findUnique({ where: { userId_kind: { userId, kind: TARIFF_PERIOD_KIND } }, select: { id: true } })
+			: null;
+		const periodWallet = periodCandidate ? await lockWallet(tx, periodCandidate.id) : null;
+		const periodLive = periodWallet && now < periodWallet.expiresAt ? periodWallet : null;
+		const periodMicros = periodLive ? Math.min(reservedMicros - walletMicros, periodLive.balanceMicros) : 0;
+		const fromBalance = reservedMicros - walletMicros - periodMicros;
+		if (plan && metadata.operation !== 'image' && !topupOnly && !planAllowsModel(plan, model) && fromBalance > 0) {
+			throw new BudgetError('model_not_in_plan', 'Эта модель не входит в тариф. Смените тариф или выберите модель из списка.', 403);
+		}
+		const usesBalance = fromBalance > 0 || (walletMicros === 0 && periodMicros === 0);
 		if (usesBalance && now >= budget.validUntil) {
 			throw new BudgetError('access_expired', 'Срок доступа истёк. Пополните баланс в аккаунте.', 403);
 		}
@@ -74,9 +101,11 @@ export async function reserveBudget(userId: string, model: string, source: strin
 			throw new BudgetError('request_in_progress', 'Уже выполняется несколько запросов. Дождитесь завершения одного из них.');
 		}
 		const snapshot = budgetSnapshot(budget, now);
+		const paidDraw = fromBalance + periodMicros;
 		if (budget.limitsEnabled !== false) {
 			for (const [name, window] of [['five_hour_limit', snapshot.fiveHour], ['weekly_limit', snapshot.weekly]] as const) {
-				if (window.requests >= window.requestLimit || (usesBalance && window.usedMicros + fromBalance > window.limitMicros)) {
+				const overRequests = !plan && window.requests >= window.requestLimit;
+				if (overRequests || (paidDraw > 0 && window.usedMicros + paidDraw > window.limitMicros)) {
 					throw new BudgetError(name, `Недостаточно лимита ${name === 'five_hour_limit' ? 'на 5 часов' : 'на неделю'} для этого запроса. Уменьшите контекст или дождитесь сброса.`, 429, window.resetsAt || undefined);
 				}
 			}
@@ -87,15 +116,16 @@ export async function reserveBudget(userId: string, model: string, source: strin
 		const fiveHourStartedAt = snapshot.fiveHour.startedAt || now;
 		const weeklyStartedAt = snapshot.weekly.startedAt || now;
 		const reservation = await tx.budgetReservation.create({ data: {
-			userId, model, source, reservedMicros, inputPerMillion, outputPerMillion, fiveHourStartedAt, weeklyStartedAt, ...metadata,
+			userId, model, source, reservedMicros, inputPerMillion, outputPerMillion, fiveHourStartedAt, weeklyStartedAt, ...storedMetadata,
 			...(walletMicros > 0 && wallet && windows ? {
 				walletId: wallet.id, walletMicros, walletFiveHourStartedAt: windows.fiveHour.startedAt || now, walletWeeklyStartedAt: windows.weekly.startedAt || now,
 			} : {}),
+			...(periodMicros > 0 && periodLive ? { periodWalletId: periodLive.id, periodMicros } : {}),
 		} });
 		await tx.accountBudget.update({ where: { userId }, data: {
 			balanceMicros: { decrement: fromBalance }, fiveHourStartedAt, weeklyStartedAt,
-			fiveHourUsedMicros: snapshot.fiveHour.usedMicros + fromBalance,
-			weeklyUsedMicros: snapshot.weekly.usedMicros + fromBalance,
+			fiveHourUsedMicros: snapshot.fiveHour.usedMicros + paidDraw,
+			weeklyUsedMicros: snapshot.weekly.usedMicros + paidDraw,
 			fiveHourRequests: snapshot.fiveHour.requests + 1, weeklyRequests: snapshot.weekly.requests + 1,
 		} });
 		if (usesBalance) {
@@ -111,6 +141,11 @@ export async function reserveBudget(userId: string, model: string, source: strin
 			} });
 			await tx.budgetEntry.create({ data: { userId, key: `reserve:${reservation.id}:wallet`, kind: 'reserve',
 				amountMicros: -walletMicros, note: `${DEEPSEEK_BONUS_LEDGER}: ${model}` } });
+		}
+		if (periodMicros > 0 && periodLive) {
+			await tx.budgetWallet.update({ where: { id: periodLive.id }, data: { balanceMicros: { decrement: periodMicros } } });
+			await tx.budgetEntry.create({ data: { userId, key: `reserve:${reservation.id}:period`, kind: 'reserve',
+				amountMicros: -periodMicros, note: `${TARIFF_PERIOD_KIND}: ${model}` } });
 		}
 		return reservation;
 	});
@@ -152,12 +187,15 @@ export async function settleBudget(id: string, usage: ReportedUsage | null, reje
 			? estimate !== undefined ? Math.min(reservation.reservedMicros, applyMarkup(estimate, percent)) : reservation.reservedMicros
 			: applyMarkup(providerActual, percent);
 		const walletActual = Math.min(actual, reservation.walletMicros);
-		const balanceReserved = reservation.reservedMicros - reservation.walletMicros;
+		const periodWallet = reservation.periodWalletId ? await lockWallet(tx, reservation.periodWalletId) : null;
+		const periodActual = Math.min(Math.max(0, actual - walletActual), reservation.periodMicros);
+		const balanceReserved = reservation.reservedMicros - reservation.walletMicros - reservation.periodMicros;
 		// A bonus-only request never authorized a debit from the main balance.
-		const balanceActual = wallet && balanceReserved === 0 ? 0 : actual - walletActual;
+		const balanceActual = balanceReserved === 0 ? 0 : actual - walletActual - periodActual;
 		const charged = walletActual + balanceActual;
 		const refund = balanceReserved - balanceActual;
 		const walletRefund = reservation.walletMicros - walletActual;
+		const periodRefund = reservation.periodMicros - periodActual;
 		// What AWS billed for an interrupted step is unknown, which is not the same as free.
 		const providerRecorded = interrupted ? null : providerActual;
 		if (interrupted) { console.warn('Bedrock step without usage refunded', JSON.stringify({ requestId: reservation.requestId, model: reservation.model, reservedMicros: reservation.reservedMicros })); }
@@ -174,13 +212,19 @@ export async function settleBudget(id: string, usage: ReportedUsage | null, reje
 			await tx.budgetEntry.create({ data: { userId: budget.userId, key: `settle:${id}:wallet`, kind: 'refund',
 				amountMicros: walletRefund, note: `${DEEPSEEK_BONUS_LEDGER}: ${status}: ${reservation.model}` } });
 		}
+		if (periodWallet && periodRefund > 0 && new Date() < periodWallet.expiresAt) {
+			await tx.budgetWallet.update({ where: { id: periodWallet.id }, data: { balanceMicros: { increment: periodRefund } } });
+			await tx.budgetEntry.create({ data: { userId: budget.userId, key: `settle:${id}:period`, kind: 'refund',
+				amountMicros: periodRefund, note: `${TARIFF_PERIOD_KIND}: ${status}: ${reservation.model}` } });
+		}
+		const windowRefund = refund + (periodWallet && new Date() < periodWallet.expiresAt ? periodRefund : 0);
 		await tx.accountBudget.update({ where: { userId: budget.userId }, data: {
 			balanceMicros: { increment: refund },
 			...(budget.fiveHourStartedAt?.getTime() === reservation.fiveHourStartedAt.getTime() ? {
-				fiveHourUsedMicros: { decrement: refund }, ...(rejected ? { fiveHourRequests: { decrement: 1 } } : {}),
+				fiveHourUsedMicros: { decrement: windowRefund }, ...(rejected ? { fiveHourRequests: { decrement: 1 } } : {}),
 			} : {}),
 			...(budget.weeklyStartedAt?.getTime() === reservation.weeklyStartedAt.getTime() ? {
-				weeklyUsedMicros: { decrement: refund }, ...(rejected ? { weeklyRequests: { decrement: 1 } } : {}),
+				weeklyUsedMicros: { decrement: windowRefund }, ...(rejected ? { weeklyRequests: { decrement: 1 } } : {}),
 			} : {}),
 		} });
 		if (refund !== 0) {
