@@ -31,6 +31,7 @@ import { isFreeRouterId, isPromoFreeId } from '@/lib/llm/freeModels.js';
 import { freeRequestBody, routerCatalog, routerModel, zeroPrice } from '@/lib/llm/openRouterCatalog';
 import { requestClient } from '@/lib/requestClient';
 import { retryEmptyStream } from '@/lib/llm/emptyStreamRetry';
+import { planRouterModels, tariffPlan } from '@/lib/tariffs';
 
 export const maxDuration = 300;
 
@@ -145,6 +146,10 @@ export async function POST(req: NextRequest) {
     }
     // DeepSeek for paying accounts: billed from their budget like a Bedrock model.
     const paidDeepSeek = provider === 'openrouter' && Boolean(budget) && body.model === PAID_DEEPSEEK_MODEL;
+    // A plan holder also gets the plan's paid OpenRouter models; reserveBudget decides which wallet pays.
+    const plan = budget?.planId ? tariffPlan(budget.planId) : null;
+    const paidPlanModel = provider === 'openrouter' && plan != null && typeof body.model === 'string' && planRouterModels(plan).includes(body.model);
+    const paidRouter = paidDeepSeek || paidPlanModel;
     // Paid DeepSeek test (`arni-trial/...:free`): named accounts only, capped per account per UTC day.
     const trialPick = isTrialPick(body.model);
     if (trialPick) {
@@ -165,8 +170,9 @@ export async function POST(req: NextRequest) {
     trackedModel = typeof body.model === 'string' && body.model ? body.model : 'unknown';
 
     // Paid OpenRouter models are disabled: Arni pays for them in cash. Paid usage goes
-    // through Bedrock (AWS credits). OpenRouter serves :free variants, reviewed $0 promo models, and DeepSeek (test and paying accounts).
-    if (provider === 'openrouter' && !isFreeModel && !trialPick && !paidDeepSeek) {
+    // through Bedrock (AWS credits). OpenRouter serves :free variants, reviewed $0 promo models, DeepSeek (test and paying accounts)
+    // and the models of a plan the account bought.
+    if (provider === 'openrouter' && !isFreeModel && !trialPick && !paidRouter) {
       const message = 'Платные модели OpenRouter отключены. Выберите модель AWS Bedrock или бесплатную модель.';
       await track(403, message);
       return NextResponse.json({
@@ -240,11 +246,11 @@ export async function POST(req: NextRequest) {
         { requestId, requestedModel, chatId, client, markupPercent, cacheReadPerMillion: price.cacheReadPerMillion, cacheWritePerMillion: price.cacheWritePerMillion, imageCount: images, region: provider === 'bedrock' ? modelCapabilities(trackedModel).region || process.env.AWS_REGION || 'us-east-1' : undefined });
       budgetReservationId = reservation.id;
       promptEstimateMicros = price.promptMicros;
-      if (paidDeepSeek) { body.usage = { include: true }; }
+      if (paidRouter) { body.usage = { include: true }; }
     }
     const catalogPrice = provider === 'bedrock' && forcedBedrockModel
       ? await prisma.bedrockModel.findUnique({ where: { id: forcedBedrockModel } }) : null;
-    const deepSeekKey = paidDeepSeek ? paidDeepSeekKey() : trialPick ? process.env.OPENROUTER_TRIAL_API_KEY : undefined;
+    const deepSeekKey = paidRouter ? paidDeepSeekKey() : trialPick ? process.env.OPENROUTER_TRIAL_API_KEY : undefined;
     upstreamDispatched = true;
     let response = provider === 'bedrock'
       ? await completeWithBedrock(body, forcedBedrockModel, catalogPrice)

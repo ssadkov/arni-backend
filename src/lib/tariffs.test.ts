@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { plansForSale, periodWindows, planAllowsImageQuality, planAllowsModel, tariffPlan } from './tariffs.ts';
+import { plansForSale, periodWindows, planAllowsImageQuality, planAllowsModel, planRouterModels, tariffPlan, tariffsEnabled } from './tariffs.ts';
 
 test('entry sells DeepSeek, Luna and Haiku at the published prices', () => {
 	const entry = tariffPlan('entry');
@@ -35,4 +35,16 @@ test('main adds Sonnet and Kimi, programmer adds Opus and Terra but is not for s
 
 test('paid windows are 15 percent per five hours and 40 percent per week', () => {
 	assert.deepEqual(periodWindows(1_000_000), { fiveHourMicros: 150_000, weekMicros: 400_000 });
+});
+
+test('tariffs stay hidden unless switched on, and plan holders get the plan and top-up-only OpenRouter models', () => {
+	const entry = tariffPlan('entry');
+	assert.ok(entry);
+	assert.deepEqual({
+		hidden: [tariffsEnabled({}), tariffsEnabled({ TARIFFS_ENABLED: '1' }), tariffsEnabled({ TARIFFS_ENABLED: 'true' })],
+		models: planRouterModels(entry),
+	}, {
+		hidden: [false, false, true],
+		models: ['deepseek/deepseek-v4.1-flash-1017', 'openai/gpt-6-luna', 'anthropic/claude-haiku-5.5', 'openai/gpt-5.6-sol-pro', 'moonshotai/kimi-k3.1-pro'],
+	});
 });
