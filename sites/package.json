@@ -1,0 +1,10 @@
+{
+  "name": "arni-sites",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:ru": "node scripts/build.mjs && node -e \"console.log('RU output: dist/ru')\"",
+    "build:kz": "node scripts/build.mjs && node -e \"console.log('KZ output: dist/kz')\""
+  }
+}

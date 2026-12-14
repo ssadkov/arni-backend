@@ -1,0 +1,39 @@
+{
+  "arni": {
+    "name": "Arni",
+    "releasesUrl": "https://github.com/ssadkov/arni/releases/latest",
+    "files": [
+      {
+        "id": "win-x64",
+        "label": { "ru": "Windows x64", "kk": "Windows x64", "en": "Windows x64" },
+        "url": "https://github.com/ssadkov/arni/releases/latest/download/ArniSetup-x64.exe"
+      },
+      {
+        "id": "win-x86",
+        "label": { "ru": "Windows x86", "kk": "Windows x86", "en": "Windows x86" },
+        "url": "https://github.com/ssadkov/arni/releases/latest/download/ArniSetup-x86.exe"
+      }
+    ]
+  },
+  "arniCode": {
+    "name": "Arni Code",
+    "releasesUrl": "https://github.com/ssadkov/arni-code/releases/latest",
+    "files": [
+      {
+        "id": "win-x64",
+        "label": { "ru": "Windows x64", "kk": "Windows x64", "en": "Windows x64" },
+        "url": "https://github.com/ssadkov/arni-code/releases/latest/download/ArniCodeSetup.exe"
+      },
+      {
+        "id": "mac-arm64",
+        "label": { "ru": "macOS · Apple Silicon", "kk": "macOS · Apple Silicon", "en": "macOS · Apple Silicon" },
+        "url": "https://github.com/ssadkov/arni-code/releases/latest/download/ArniCode-darwin-arm64.dmg"
+      },
+      {
+        "id": "mac-x64",
+        "label": { "ru": "macOS · Intel", "kk": "macOS · Intel", "en": "macOS · Intel" },
+        "url": "https://github.com/ssadkov/arni-code/releases/latest/download/ArniCode-darwin-x64.dmg"
+      }
+    ]
+  }
+}

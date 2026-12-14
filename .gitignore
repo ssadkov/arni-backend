@@ -4,6 +4,8 @@
 /node_modules
 /web/node_modules
 /web/dist
+/sites/dist
+/sites/node_modules
 /.pnp
 .pnp.*
 .yarn/*
