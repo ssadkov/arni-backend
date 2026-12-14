@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { defaultFreeModelId } from './modelPicker.ts';
+import { defaultFreeModelId, pickFreeModels } from './modelPicker.ts';
 
 test('a new chat starts on the first free model that is not red, never on a paid one', () => {
 	assert.deepEqual(
@@ -10,5 +10,19 @@ test('a new chat starts on the first free model that is not red, never on a paid
 			defaultFreeModelId([]),
 		],
 		['b:free', 'a:free', undefined],
+	);
+});
+
+test('the picker lists one model per free family and never fills in the hidden ones', () => {
+	const ids = (models: string[]) => pickFreeModels(models.map(id => ({ id }))).map(model => model.id);
+	assert.deepEqual(
+		[
+			ids(['nvidia/nemotron-3-ultra-550b-a55b:free', 'meta/muse-ember-1.1:free', 'nvidia/nemotron-3.5-super-vl:free', 'google/gemma-4-31b-it:free', 'google/gemma-4-26b-a4b-it:free']),
+			ids(['nvidia/nemotron-3-ultra-550b-a55b:free', 'google/gemma-4-26b-a4b-it:free', 'other/model:free']),
+		],
+		[
+			['nvidia/nemotron-3.5-super-vl:free', 'meta/muse-ember-1.1:free', 'google/gemma-4-31b-it:free'],
+			['other/model:free'],
+		],
 	);
 });

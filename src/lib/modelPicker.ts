@@ -12,20 +12,29 @@ export const PICKER_LIMIT_PER_CATEGORY = 8;
 const MIN_FREE_MODELS = 3;
 
 /**
- * Free OpenRouter models, best first. Verified with Arni tool calls: Nemotron Ultra and
- * North Mini as agent defaults, Nemotron 3.5 Super VL with a real screenshot (2026-10-16),
- * Gemma 4 on file and document tasks (2026-11-10).
- * Muse Ember 1.1 is a normal :free coding model (2026-12-09). It stays behind Nemotron,
- * so a new chat does not start on it. Promotional $0 models stay last.
+ * Free OpenRouter models, best first; the first one that is not red is where a new chat
+ * starts. Verified with Arni tool calls: Nemotron 3.5 Super VL with a real screenshot
+ * (2026-10-16) and with the 312-tool Tilda MCP server (2026-12-14), North Mini as an agent
+ * default, Gemma 4 on file and document tasks (2026-11-10).
+ * Muse Ember 1.1 is a normal :free coding model (2026-12-09). It stays behind Nemotron and
+ * North Mini, so a new chat does not start on it. Promotional $0 models stay last.
  */
 export const PICKER_FREE_MODELS: readonly string[] = [
-	'nvidia/nemotron-3-ultra-550b-a55b:free',
-	'meta/muse-ember-1.1:free',
-	'cohere/north-mini-code:free',
 	'nvidia/nemotron-3.5-super-vl:free',
+	'cohere/north-mini-code:free',
+	'meta/muse-ember-1.1:free',
 	'google/gemma-4-31b-it:free',
-	'google/gemma-4-26b-a4b-it:free',
 	...PROMO_FREE_MODELS,
+];
+
+/**
+ * Free models kept out of the picker, one per family already listed (2026-12-14): Gemma 4
+ * 26B next to 31B, Nemotron Ultra next to 3.5 Super VL. They still answer existing chats,
+ * and Nemotron Ultra stays a replacement for a busy free model (`WATCHED_FREE_MODELS`).
+ */
+const PICKER_HIDDEN_FREE_MODELS: readonly string[] = [
+	'nvidia/nemotron-3-ultra-550b-a55b:free',
+	'google/gemma-4-26b-a4b-it:free',
 ];
 
 /**
@@ -56,7 +65,7 @@ export function isRecommendedModel(id: string): boolean {
 /** Curated free models in their order, topped up from the rest when too few are live. */
 export function pickFreeModels<T extends { id: string }>(freeModels: readonly T[]): T[] {
 	const curated = PICKER_FREE_MODELS.map(id => freeModels.find(model => model.id === id)).filter((model): model is T => !!model);
-	const fill = freeModels.filter(model => !curated.includes(model)).slice(0, Math.max(0, MIN_FREE_MODELS - curated.length));
+	const fill = freeModels.filter(model => !curated.includes(model) && !PICKER_HIDDEN_FREE_MODELS.includes(model.id)).slice(0, Math.max(0, MIN_FREE_MODELS - curated.length));
 	return [...curated, ...fill].slice(0, PICKER_LIMIT_PER_CATEGORY);
 }
 
