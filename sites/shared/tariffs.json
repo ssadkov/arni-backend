@@ -1,0 +1,163 @@
+{
+  "currencyBase": "RUB",
+  "kztRateNote": "KZT amounts are rounded display estimates from RUB; revise periodically.",
+  "rubToKzt": 5.5,
+  "registerUrl": "https://chat.arnion.kz/",
+  "plans": [
+    {
+      "id": "free",
+      "featured": false,
+      "kind": "free",
+      "priceRub": 0,
+      "name": {
+        "ru": "Бесплатный",
+        "kk": "Тегін",
+        "en": "Free"
+      },
+      "blurb": {
+        "ru": "Начните без оплаты",
+        "kk": "Төлемсіз бастаңыз",
+        "en": "Start without paying"
+      },
+      "features": {
+        "ru": [
+          "Чат в браузере, Arni и Arni Code",
+          "Бесплатные модели с дневным лимитом",
+          "Регистрация через Яндекс, VK или Google"
+        ],
+        "kk": [
+          "Браузердегі чат, Arni және Arni Code",
+          "Күндік шектеуі бар тегін модельдер",
+          "Яндекс, VK немесе Google арқылы тіркелу"
+        ],
+        "en": [
+          "Browser chat, Arni, and Arni Code",
+          "Free models with a daily limit",
+          "Sign in with Yandex, VK, or Google"
+        ]
+      },
+      "cta": {
+        "ru": "Зарегистрироваться",
+        "kk": "Тіркелу",
+        "en": "Sign up"
+      }
+    },
+    {
+      "id": "arni",
+      "featured": true,
+      "kind": "subscription",
+      "priceMonthlyRub": 990,
+      "priceYearlyRub": 9990,
+      "name": {
+        "ru": "Arni",
+        "kk": "Arni",
+        "en": "Arni"
+      },
+      "blurb": {
+        "ru": "Для личной работы каждый день",
+        "kk": "Күнделікті жеке жұмыс үшін",
+        "en": "For everyday personal work"
+      },
+      "features": {
+        "ru": [
+          "990 ₽ в месяц или 9 990 ₽ в год",
+          "Платные модели после регистрации и оплаты",
+          "Сначала регистрация, оплата — в кабинете"
+        ],
+        "kk": [
+          "Айына 990 ₽ немесе жылына 9 990 ₽",
+          "Тіркелу мен төлемнен кейін ақылы модельдер",
+          "Алдымен тіркелу, төлем — кабинетте"
+        ],
+        "en": [
+          "990 ₽ per month or 9,990 ₽ per year",
+          "Paid models after sign-up and payment",
+          "Sign up first, then pay in the account"
+        ]
+      },
+      "cta": {
+        "ru": "Зарегистрироваться",
+        "kk": "Тіркелу",
+        "en": "Sign up"
+      }
+    },
+    {
+      "id": "arni-pro",
+      "featured": false,
+      "kind": "subscription",
+      "priceMonthlyRub": 2990,
+      "priceYearlyRub": 29900,
+      "name": {
+        "ru": "Arni Pro",
+        "kk": "Arni Pro",
+        "en": "Arni Pro"
+      },
+      "blurb": {
+        "ru": "Больше запаса на активную работу",
+        "kk": "Белсенді жұмыс үшін үлкенірек қор",
+        "en": "More capacity for active work"
+      },
+      "features": {
+        "ru": [
+          "2 990 ₽ в месяц или 29 900 ₽ в год",
+          "Тот же вход через кабинет после регистрации",
+          "Оплата в рублях"
+        ],
+        "kk": [
+          "Айына 2 990 ₽ немесе жылына 29 900 ₽",
+          "Тіркелгеннен кейін кабинет арқылы кіру",
+          "Төлем рубльмен; KZ үшін теңгедегі бағдар"
+        ],
+        "en": [
+          "2,990 ₽ per month or 29,900 ₽ per year",
+          "Same account flow after registration",
+          "Priced in RUB; KZ pages show a tenge estimate"
+        ]
+      },
+      "cta": {
+        "ru": "Зарегистрироваться",
+        "kk": "Тіркелу",
+        "en": "Sign up"
+      }
+    },
+    {
+      "id": "corporate",
+      "featured": false,
+      "kind": "seats",
+      "pricePerSeatMonthlyRub": 2990,
+      "minSeats": 3,
+      "name": {
+        "ru": "Корпоративный",
+        "kk": "Корпоративтік",
+        "en": "Corporate"
+      },
+      "blurb": {
+        "ru": "Для команды в одной компании",
+        "kk": "Бір компаниядағы команда үшін",
+        "en": "For a team in one company"
+      },
+      "features": {
+        "ru": [
+          "От 2 990 ₽ за 1 место в месяц",
+          "Минимум 3 места в компании",
+          "Подключение после регистрации — напишите в поддержку"
+        ],
+        "kk": [
+          "Айына 1 орынға 2 990 ₽-ден бастап",
+          "Компанияда кемінде 3 орын",
+          "Тіркелуден кейін қосу — қолдауға жазыңыз"
+        ],
+        "en": [
+          "From 2,990 ₽ per seat per month",
+          "Minimum 3 seats per company",
+          "After sign-up, write to support to connect the team"
+        ]
+      },
+      "cta": {
+        "ru": "Зарегистрироваться",
+        "kk": "Тіркелу",
+        "en": "Sign up"
+      }
+    }
+  ]
+}

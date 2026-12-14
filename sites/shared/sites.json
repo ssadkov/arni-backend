@@ -1,0 +1,126 @@
+{
+  "kz": {
+    "id": "kz",
+    "host": "https://arnion.kz",
+    "locales": ["ru", "kk", "en"],
+    "defaultLocale": "ru",
+    "chatUrl": "https://chat.arnion.kz/",
+    "showLanguages": true,
+    "showKzt": true,
+    "legal": {
+      "shortName": {
+        "ru": "ТОО «Эдбиз»",
+        "kk": "«Эдбиз» ЖШС",
+        "en": "EdBiz LLP"
+      },
+      "country": {
+        "ru": "Казахстан",
+        "kk": "Қазақстан",
+        "en": "Kazakhstan"
+      },
+      "idLabel": {
+        "ru": "БИН",
+        "kk": "БСН",
+        "en": "BIN"
+      },
+      "idValue": "221040013762",
+      "address": {
+        "ru": "Казахстан, 010000, Астана, район Алматы, улица Бейімбет Майлин, здание 19",
+        "kk": "Қазақстан, 010000, Астана, Алматы ауданы, Бейімбет Майлин көшесі, 19-ғимарат",
+        "en": "Kazakhstan, 010000, Astana, Almaty district, Beımbet Mailin street, building 19"
+      },
+      "bank": {
+        "ru": "АО «Банк ЦентрКредит»",
+        "kk": "«Банк ЦентрКредит» АҚ",
+        "en": "Bank CenterCredit JSC"
+      },
+      "accountLabel": {
+        "ru": "ИИК / IBAN",
+        "kk": "ИИК / IBAN",
+        "en": "IIK / IBAN"
+      },
+      "accountValue": "KZ388562203125947874",
+      "bikLabel": {
+        "ru": "БИК",
+        "kk": "БСК",
+        "en": "BIC"
+      },
+      "bikValue": "KCJBKZKX",
+      "extra": [
+        {
+          "label": { "ru": "КБе", "kk": "КБе", "en": "KBe" },
+          "value": "17"
+        }
+      ]
+    },
+    "support": {
+      "email": "zakaz@arnion.kz",
+      "phone": "",
+      "phoneHref": "",
+      "hours": {
+        "ru": "Телефонная поддержка работает с понедельника по пятницу, 10:00–19:00.",
+        "kk": "Телефондық қолдау дүйсенбіден жұмаға дейін, 10:00–19:00 жұмыс істейді.",
+        "en": "Phone support is available Monday to Friday, 10:00–19:00."
+      }
+    }
+  },
+  "ru": {
+    "id": "ru",
+    "host": "https://code.arnion.ru",
+    "locales": ["ru"],
+    "defaultLocale": "ru",
+    "chatUrl": "https://chat.arnion.kz/",
+    "showLanguages": false,
+    "showKzt": false,
+    "metrikaId": "113339266",
+    "oauthClientMetadata": true,
+    "legal": {
+      "shortName": {
+        "ru": "ООО «Арнион Центр»"
+      },
+      "country": {
+        "ru": "Россия"
+      },
+      "idLabel": {
+        "ru": "ИНН"
+      },
+      "idValue": "7717719120",
+      "address": {
+        "ru": "129327, г. Москва, ул. Коминтерна, д. 7, корп. 2, эт. 2, пом. 1, ком. 20"
+      },
+      "bank": {
+        "ru": "АО «АЛЬФА-БАНК» г. Москва"
+      },
+      "accountLabel": {
+        "ru": "Расчётный счёт"
+      },
+      "accountValue": "40702810101100009672",
+      "bikLabel": {
+        "ru": "БИК"
+      },
+      "bikValue": "044525593",
+      "extra": [
+        {
+          "label": { "ru": "КПП" },
+          "value": "771601001"
+        },
+        {
+          "label": { "ru": "ОГРН" },
+          "value": "1127746123845"
+        },
+        {
+          "label": { "ru": "Корр. счёт" },
+          "value": "30101810200000000593"
+        }
+      ]
+    },
+    "support": {
+      "email": "zakaz@arnion.ru",
+      "phone": "",
+      "phoneHref": "",
+      "hours": {
+        "ru": "Телефонная поддержка работает с понедельника по пятницу, 10:00–19:00."
+      }
+    }
+  }
+}
