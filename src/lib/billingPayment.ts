@@ -2,7 +2,7 @@ import type { Prisma } from '@prisma/client';
 import prisma from '@/lib/prisma';
 import { deepSeekBonusEnabled, grantDeepSeekBonus } from './deepSeekBonus';
 import { billingRates } from '@/lib/billingCurrency';
-import { resolvePaidProduct, type PlanId } from './tariffs';
+import { resolvePaidProduct, tariffsEnabled, type PaidProduct, type PlanId } from './tariffs';
 import { applyTariffPurchase } from './tariffAccount';
 import { AMAZON_BONUS_KIND, TARIFF_PERIOD_KIND, tariffRefundEffect } from './tariffPeriod';
 
@@ -116,16 +116,8 @@ export async function handlePaymentNotice(input: PaymentNoticeInput, rubPerUsd?:
 	if (!paid) {
 		throw new PaymentNoticeError(400, 'UNKNOWN_RATE', `Товар idRate=${input.idRate} не является оплатой Arni`);
 	}
-	if (paid.kind === 'plan' && !paid.plan.forSale) {
-		throw new PaymentNoticeError(400, 'PLAN_NOT_FOR_SALE', 'Этот тариф пока не продаётся');
-	}
-	if (paid.kind === 'plan') {
-		const expected = paid.term === 'year' ? paid.plan.yearKopecks : paid.plan.monthKopecks;
-		if (Math.round(parseAmount(input.accountSum) * 100) !== expected) {
-			throw new PaymentNoticeError(400, 'AMOUNT_MISMATCH', 'Сумма не совпадает с ценой тарифа');
-		}
-	}
 	const amount = parseAmount(input.accountSum);
+	const review = planReview(paid, Math.round(amount * 100));
 	const amountKopecks = Math.round(amount * 100);
 	const status = mapAccountStatus(accountStatus);
 	const testMode = parseTestMode(input.testMode);
@@ -144,6 +136,19 @@ export async function handlePaymentNotice(input: PaymentNoticeInput, rubPerUsd?:
 			dateOfOrder: parseDate(input.dateOfOrder), dateOfPayment: parseDate(input.dateOfPayment),
 			eventAt: parseDate(input.eventAt) ?? new Date(), testMode,
 		};
+		// The money is taken but the plan cannot open: keep the payment visible for an admin and answer 200 so it is not retried.
+		if (review) {
+			if (existing && existing.userId !== userId) { throw new PaymentNoticeError(409, 'ACCOUNT_CONFLICT', 'Счёт уже привязан к другому пользователю'); }
+			if (existing && existing.creditedMicros > 0) { return { ok: true as const, paymentId: idAccount, status: existing.status, created: false }; }
+			const reviewStatus = status === 'PAID' && !testMode ? review : status;
+			await tx.paymentNotice.upsert({
+				where: { idAccount },
+				create: { idAccount, ...data, status: reviewStatus, rubPerUsd: null, creditedMicros: 0 },
+				update: { ...data, status: reviewStatus, creditedMicros: 0 },
+			});
+			if (reviewStatus === review) { console.warn('Plan payment needs review', JSON.stringify({ idAccount, review, amountKopecks })); }
+			return { ok: true as const, paymentId: idAccount, status: reviewStatus, created: !existing };
+		}
 		if (!existing) {
 			const creditedMicros = !testMode && status === 'PAID' ? rublesToMicros(amount, rate) : 0;
 			if (paid.kind === 'topup' && creditedMicros > BALANCE_CAP_MICROS) { throw new PaymentNoticeError(409, 'BALANCE_LIMIT', 'Сумма пополнения больше допустимого остатка'); }
@@ -196,6 +201,15 @@ async function credit(tx: Prisma.TransactionClient, userId: string, idAccount: s
 		const user = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { isBanned: true } });
 		if (!user.isBanned) { await grantDeepSeekBonus(tx, userId); }
 	}
+}
+
+/** Why a plan payment cannot open a period on its own, or null when it can. */
+function planReview(paid: PaidProduct, amountKopecks: number): 'PLAN_HIDDEN' | 'PLAN_NOT_FOR_SALE' | 'AMOUNT_MISMATCH' | null {
+	if (paid.kind !== 'plan') { return null; }
+	if (!tariffsEnabled()) { return 'PLAN_HIDDEN'; }
+	if (!paid.plan.forSale) { return 'PLAN_NOT_FOR_SALE'; }
+	const expected = paid.term === 'year' ? paid.plan.yearKopecks : paid.plan.monthKopecks;
+	return amountKopecks === expected ? null : 'AMOUNT_MISMATCH';
 }
 
 async function refundTariff(tx: Prisma.TransactionClient, userId: string, idAccount: string, planId: PlanId, term: 'month' | 'year') {

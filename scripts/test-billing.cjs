@@ -719,6 +719,90 @@ async function main() {
 			delete process.env.DEEPSEEK_TRIAL_EMAILS;
 		}
 	});
+	await check('a plan payment that cannot open a period is recorded for review, then a correct one opens the plan', async () => {
+		process.env.BILLING_PRODUCT_ENTRY_MONTH = '9101';
+		const { handlePaymentNotice } = require('../src/lib/billingPayment.ts');
+		const buyer = await prisma.user.create({ data: { email: 'plan-buyer@billing-test.invalid' } });
+		const notice = (name, sum) => ({ idAccount: `plan-${name}-${buyer.id}`, idLogicliftUser: buyer.id, idRate: '9101', accountStatus: '5', accountSum: sum, currency: 'RUB' });
+		const row = name => prisma.paymentNotice.findUniqueOrThrow({ where: { idAccount: `plan-${name}-${buyer.id}` } }).then(item => [item.status, item.creditedMicros]);
+		delete process.env.TARIFFS_ENABLED;
+		const hidden = await handlePaymentNotice(notice('hidden', '990.00'), 100);
+		process.env.TARIFFS_ENABLED = 'true';
+		const discounted = await handlePaymentNotice(notice('short', '790.00'), 100);
+		const replay = await handlePaymentNotice(notice('short', '790.00'), 100);
+		assert.deepEqual({
+			statuses: [hidden.status, discounted.status, replay.status], created: [hidden.created, discounted.created, replay.created],
+			rows: [await row('hidden'), await row('short')], budget: await prisma.accountBudget.findUnique({ where: { userId: buyer.id } }),
+		}, {
+			statuses: ['PLAN_HIDDEN', 'AMOUNT_MISMATCH', 'AMOUNT_MISMATCH'], created: [true, true, false],
+			rows: [['PLAN_HIDDEN', 0], ['AMOUNT_MISMATCH', 0]], budget: null,
+		});
+		const opened = await handlePaymentNotice(notice('ok', '990.00'), 100);
+		const budget = await prisma.accountBudget.findUniqueOrThrow({ where: { userId: buyer.id } });
+		const period = await prisma.budgetWallet.findUniqueOrThrow({ where: { userId_kind: { userId: buyer.id, kind: 'tariff_period' } } });
+		assert.deepEqual([opened.status, budget.planId, period.balanceMicros], ['PAID', 'entry', 9_900_000]);
+	});
+
+	await check('a plan holder sees and can use the plan models; others still get paid OpenRouter refused', async () => {
+		const { AMAZON_BONUS_MODELS } = require('../src/lib/tariffPeriod.ts');
+		const buyer = await prisma.user.findUniqueOrThrow({ where: { email: 'plan-buyer@billing-test.invalid' } });
+		const outsider = await prisma.user.create({ data: { email: 'plan-outsider@billing-test.invalid',
+			budget: { create: { balanceMicros: 5_000_000, validUntil: new Date(Date.now() + 86_400_000) } } } });
+		await prisma.bedrockModel.upsert({ where: { id: 'minimax.minimax-m2.5' }, update: { enabled: true }, create: { id: 'minimax.minimax-m2.5', name: 'MiniMax', enabled: true, inputPerMillion: 0.3, outputPerMillion: 1.2 } });
+		const catalog = async userId => (await (await getModels(new NextRequest('http://localhost/api/models',
+			{ headers: { Authorization: `Bearer ${await encryptJWT({ userId })}` } }))).json()).data;
+		const paidIds = rows => rows.filter(item => !item.arni_free).map(item => item.id);
+		const [mine, theirs] = await Promise.all([catalog(buyer.id), catalog(outsider.id)]);
+		const bedrockRows = mine.filter(item => item.arni_provider === 'bedrock').map(item => item.id);
+		assert.deepEqual({
+			plan: ['openai/gpt-6-luna', 'anthropic/claude-haiku-5.5', 'anthropic/claude-sonnet-5.5'].map(id => paidIds(mine).includes(id)),
+			outsider: ['openai/gpt-6-luna', 'anthropic/claude-haiku-5.5'].map(id => paidIds(theirs).includes(id)),
+			bedrockOutsidePlan: bedrockRows.filter(id => !AMAZON_BONUS_MODELS.includes(id)),
+			outsiderStillSeesBedrock: theirs.some(item => item.id === 'minimax.minimax-m2.5'),
+			lunaMarkedUp: Number(mine.find(item => item.id === 'openai/gpt-6-luna').pricing.prompt) >= 0.000001,
+		}, { plan: [true, true, false], outsider: [false, false], bedrockOutsidePlan: [], outsiderStillSeesBedrock: true, lunaMarkedUp: true });
+
+		const originalLoad = Module._load;
+		const sent = [];
+		const file = require.resolve('../src/app/api/chat/completions/route.ts');
+		delete require.cache[file];
+		Module._load = function (name, parent, ...rest) {
+			if (name === 'next/server') { return { ...originalLoad.call(this, name, parent, ...rest), after: task => task() }; }
+			if (name === '@/lib/llm/openrouter') {
+				return { completeWithOpenRouter: async body => {
+					sent.push(body.model);
+					return Response.json({ id: 'gen-plan', choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+						usage: { prompt_tokens: 100, completion_tokens: 5, cost: 0.0001 } });
+				} };
+			}
+			return originalLoad.call(this, name, parent, ...rest);
+		};
+		let chat;
+		try { chat = require(file).POST; } finally { Module._load = originalLoad; }
+		const ask = async (userId, model) => {
+			const response = await chat(new NextRequest('http://localhost/api/chat/completions', {
+				method: 'POST', headers: { Authorization: `Bearer ${await encryptJWT({ userId })}`, 'Content-Type': 'application/json' },
+				body: JSON.stringify({ model, messages: [{ role: 'user', content: 'plan check' }], stream: false }),
+			}));
+			const json = await response.json();
+			return [response.status, json.error?.code ?? null];
+		};
+		const before = (await prisma.budgetWallet.findUniqueOrThrow({ where: { userId_kind: { userId: buyer.id, kind: 'tariff_period' } } })).balanceMicros;
+		assert.deepEqual({
+			luna: await ask(buyer.id, 'openai/gpt-6-luna'),
+			sonnetNotInEntry: await ask(buyer.id, 'anthropic/claude-sonnet-5.5'),
+			outsiderLuna: await ask(outsider.id, 'openai/gpt-6-luna'),
+			sent,
+		}, {
+			luna: [200, null], sonnetNotInEntry: [403, 'paid_openrouter_disabled'], outsiderLuna: [403, 'paid_openrouter_disabled'],
+			sent: ['openai/gpt-6-luna'],
+		});
+		const after = (await prisma.budgetWallet.findUniqueOrThrow({ where: { userId_kind: { userId: buyer.id, kind: 'tariff_period' } } })).balanceMicros;
+		assert.ok(after < before, 'the plan period paid for the answer');
+		assert.equal((await prisma.accountBudget.findUniqueOrThrow({ where: { userId: buyer.id } })).balanceMicros, 0);
+		delete process.env.TARIFFS_ENABLED;
+		delete process.env.BILLING_PRODUCT_ENTRY_MONTH;
+	});
 	console.log(`${passed} billing checks passed on disposable PostgreSQL.`);
 }
 main().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => prisma.$disconnect());

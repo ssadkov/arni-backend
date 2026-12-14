@@ -5,6 +5,8 @@ export const dynamic = 'force-dynamic';
 
 const LABELS: Record<string, string> = {
 	PENDING: 'В обработке', CANCELED: 'Отказ', FAILED: 'Ошибка', PAID: 'Оплачен', REFUNDED: 'Возврат', UNKNOWN: 'Неизвестный',
+	// Paid, but no plan was opened: check the amount and open or refund by hand.
+	AMOUNT_MISMATCH: 'Оплачен, сумма не равна цене тарифа', PLAN_HIDDEN: 'Оплачен, тарифы ещё не включены', PLAN_NOT_FOR_SALE: 'Оплачен, тариф не продаётся',
 };
 
 export default async function PaymentsPage() {

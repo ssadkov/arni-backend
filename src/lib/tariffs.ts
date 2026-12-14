@@ -67,6 +67,19 @@ export const TARIFF_PLANS: readonly TariffPlan[] = [
 	},
 ];
 
+/**
+ * Plans stay hidden until launch: a plan payment is recorded for review instead of opening a period.
+ * Set TARIFFS_ENABLED=true in the environment together with the BILLING_PRODUCT_* ids.
+ */
+export function tariffsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return env.TARIFFS_ENABLED === 'true';
+}
+
+/** Paid OpenRouter models a plan holder can pick: the plan's own, then those paid from a top-up only. */
+export function planRouterModels(plan: TariffPlan): string[] {
+	return [...new Set([...plan.models, ...TOPUP_ONLY_MODELS])].filter(id => id.includes('/'));
+}
+
 export function tariffPlan(id: string): TariffPlan | null {
 	return TARIFF_PLANS.find(plan => plan.id === id) ?? null;
 }

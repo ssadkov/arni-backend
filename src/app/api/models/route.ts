@@ -11,6 +11,9 @@ import { markedPerMillion, markupTable, percentFromTable } from '@/lib/billingMa
 import { geminiPickerAllowed, geminiPickerCatalog } from '@/lib/llm/gemini';
 import { paidDeepSeekRow, TRIAL_MAX_OUTPUT_TOKENS, trialAllowed, trialCatalogRow } from '@/lib/llm/trialModel';
 import { readDeepSeekBonus } from '@/lib/deepSeekBonus';
+import { planAllowsModel, planRouterModels, tariffPlan, type TariffPlan } from '@/lib/tariffs';
+import { AMAZON_BONUS_MODELS } from '@/lib/tariffPeriod';
+import { PAID_DEEPSEEK_MODEL } from '@/lib/llm/trialModel';
 import { defaultFreeModelId, isRecommendedModel, pickBedrockModels, pickFreeModels } from '@/lib/modelPicker';
 
 function outputLimit(model: RouterModel): number {
@@ -29,6 +32,8 @@ export async function GET(req: NextRequest) {
 		let gemini: Record<string, unknown>[] = [];
 		let trial = false;
 		let bonus: { balanceMicros: number; expiresAt: string } | null = null;
+		let plan: TariffPlan | null = null;
+		let markups = new Map<string, number>();
 		const auth = req.headers.get('authorization');
 		if (auth?.startsWith('Bearer ')) {
 			let userId: string;
@@ -41,7 +46,7 @@ export async function GET(req: NextRequest) {
 			if (geminiPickerAllowed(user.email)) { gemini = geminiPickerCatalog(FREE_MAX_OUTPUT_TOKENS); }
 			// Paid DeepSeek test for named accounts only (DEEPSEEK_TRIAL_EMAILS).
 			trial = trialAllowed(user.email);
-			const markups = managed || trial ? await markupTable() : new Map<string, number>();
+			markups = managed || trial ? await markupTable() : markups;
 			if (managed) {
 				const wallet = user.budget?.enabled ? await readDeepSeekBonus(userId) : null;
 				if (wallet && wallet.balanceMicros > 0 && new Date() < wallet.expiresAt) {
@@ -59,6 +64,12 @@ export async function GET(req: NextRequest) {
 					arni_provider: 'bedrock', supported_parameters: ['tools'], ...managedModelMetadata(model.id),
 					pricing: { prompt: String(markedPerMillion(model.inputPerMillion!, percent) / 1_000_000), completion: String(markedPerMillion(model.outputPerMillion!, percent) / 1_000_000) },
 				}; });
+				// A plan holder sees what the plan pays for; other Bedrock models stay only while the Amazon bonus covers them.
+				plan = user.budget?.planId ? tariffPlan(user.budget.planId) : null;
+				const planned = plan;
+				if (planned) {
+					bedrock = bedrock.filter(row => planAllowsModel(planned, String(row.id)) || (AMAZON_BONUS_MODELS as readonly string[]).includes(String(row.id)));
+				}
 			}
 		}
 		// A provider outage must not remove otherwise available Bedrock models.
@@ -78,18 +89,31 @@ export async function GET(req: NextRequest) {
 		const trialRow = trial && !bonus ? trialCatalogRow(router, TRIAL_MAX_OUTPUT_TOKENS) : null;
 		// Paying accounts get DeepSeek from their budget, listed first among the paid models.
 		const paidBase = managed ? paidDeepSeekRow(router, TRIAL_MAX_OUTPUT_TOKENS) : null;
-		const paidPercent = paidBase ? percentFromTable(await markupTable(), { source: 'openrouter', model: String(paidBase.id) }) : 0;
-		const marked = (value: unknown) => {
+		const percentFor = (id: string) => percentFromTable(markups, { source: 'openrouter', model: id });
+		const markedRate = (value: unknown, percent: number) => {
 			const amount = Number(value);
-			return Number.isFinite(amount) ? String(markedPerMillion(amount * 1_000_000, paidPercent) / 1_000_000) : value;
+			return Number.isFinite(amount) ? String(markedPerMillion(amount * 1_000_000, percent) / 1_000_000) : value;
 		};
-		const paidRow = paidBase?.pricing ? { ...paidBase, pricing: { ...paidBase.pricing, prompt: marked(paidBase.pricing.prompt), completion: marked(paidBase.pricing.completion) } } : paidBase;
+		const paidPercent = paidBase ? percentFor(String(paidBase.id)) : 0;
+		const paidRow = paidBase?.pricing ? { ...paidBase, pricing: { ...paidBase.pricing, prompt: markedRate(paidBase.pricing.prompt, paidPercent), completion: markedRate(paidBase.pricing.completion, paidPercent) } } : paidBase;
+		// Plan models are paid OpenRouter models: shown only to plan holders, at the marked-up price they are billed at.
+		const planRows = plan ? planRouterModels(plan).filter(id => id !== PAID_DEEPSEEK_MODEL)
+			.map(id => router.find(model => model.id === id))
+			.filter((model): model is RouterModel => Boolean(model?.pricing))
+			.map(model => {
+				const percent = percentFor(model.id);
+				return {
+					...model, arni_provider: 'openrouter', arni_free: false, arni_default: false, arni_cache: routerCacheMode(model.id),
+					arni_recommended: isRecommendedModel(model.id), top_provider: { ...model.top_provider, max_completion_tokens: outputLimit(model) },
+					pricing: { ...model.pricing, prompt: markedRate(model.pricing!.prompt, percent), completion: markedRate(model.pricing!.completion, percent) },
+				};
+			}) : [];
 		const bonusRow = paidRow && bonus ? {
 			...paidRow,
 			name: `${paidRow.name} · бонус $${(bonus.balanceMicros / 1_000_000).toFixed(2)} до ${new Date(bonus.expiresAt).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', timeZone: 'Asia/Almaty' })}`,
 			arni_bonus: bonus,
 		} : paidRow;
-		return NextResponse.json({ arni_managed: managed, billingRates: rates, data: [...(trialRow ? [trialRow] : []), ...(bonusRow ? [bonusRow] : []), ...bedrock, ...models, ...gemini] }, {
+		return NextResponse.json({ arni_managed: managed, billingRates: rates, data: [...(trialRow ? [trialRow] : []), ...(bonusRow ? [bonusRow] : []), ...planRows, ...bedrock, ...models, ...gemini] }, {
 			headers: { 'Cache-Control': auth ? 'private, no-store' : 'public, s-maxage=60, stale-while-revalidate=300', ...webCorsHeaders(req) },
 		});
 	} catch (error) {
