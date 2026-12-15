@@ -799,9 +799,43 @@ async function main() {
 		});
 		const after = (await prisma.budgetWallet.findUniqueOrThrow({ where: { userId_kind: { userId: buyer.id, kind: 'tariff_period' } } })).balanceMicros;
 		assert.ok(after < before, 'the plan period paid for the answer');
+		const lunaReservation = await prisma.budgetReservation.findFirstOrThrow({ where: { userId: buyer.id, model: 'openai/gpt-6-luna' } });
+		// OpenRouter reported $0.0001: at the 200% plan markup the buyer pays three times that.
+		assert.deepEqual([lunaReservation.markupPercent, lunaReservation.costMicros, before - after], [200, 300, 300]);
+		assert.equal(Number(mine.find(item => item.id === 'openai/gpt-6-luna').pricing.prompt).toFixed(9), (0.000001 * 3).toFixed(9));
 		assert.equal((await prisma.accountBudget.findUniqueOrThrow({ where: { userId: buyer.id } })).balanceMicros, 0);
+	});
+
+	await check('the billing page shows the bought plan and sells plans only while tariffs are on', async () => {
+		const { GET: getBilling } = require('../src/app/api/billing/route.ts');
+		const { GET: checkout } = require('../src/app/api/billing/checkout/route.ts');
+		const buyer = await prisma.user.findUniqueOrThrow({ where: { email: 'plan-buyer@billing-test.invalid' } });
+		const headers = { Authorization: `Bearer ${await encryptJWT({ userId: buyer.id })}` };
+		process.env.BILLING_CHECKOUT_BASE_URL = 'https://pay.example.test/?r=ordering/cart/as1';
+		process.env.BILLING_CHECKOUT_EMAIL_SECRET = 'test-email-secret-1234567890';
+		const open = async product => {
+			const response = await checkout(new NextRequest(`http://localhost/api/billing/checkout${product ? `?product=${product}` : ''}`, { headers }));
+			const json = await response.json();
+			return [response.status, json.url ? new URL(json.url).searchParams.get('id') : json.error];
+		};
+		const billing = async () => (await getBilling(new NextRequest('http://localhost/api/billing', { headers }))).json();
+		const on = await billing();
+		const sold = { entryMonth: await open('entry-month'), mainYear: await open('main-year'), programmer: await open('programmer-month'), bogus: await open('gold-month'), topup: await open(null) };
 		delete process.env.TARIFFS_ENABLED;
-		delete process.env.BILLING_PRODUCT_ENTRY_MONTH;
+		const off = await billing();
+		const hidden = await open('entry-month');
+		assert.deepEqual({
+			plan: [on.plan.id, on.plan.title, on.plan.periodLeftMicros < on.plan.periodGrantedMicros, on.plan.periodGrantedMicros],
+			offers: on.plans.map(item => [item.id, item.monthRub, item.yearRub, item.month, item.year]),
+			sold,
+			off: [off.plansOpen, off.plans.length, off.plan.id], hidden,
+		}, {
+			plan: ['entry', 'Старт', true, 9_900_000],
+			offers: [['entry', 990, 9990, true, false], ['main', 2990, 29990, false, false]],
+			sold: { entryMonth: [200, '9101'], mainYear: [503, 'Оплата ещё не настроена.'], programmer: [409, 'Этот тариф сейчас не продаётся.'], bogus: [400, 'Неизвестный товар.'], topup: [200, '9001'] },
+			off: [false, 0, 'entry'], hidden: [409, 'Этот тариф сейчас не продаётся.'],
+		});
+		for (const key of ['BILLING_CHECKOUT_BASE_URL', 'BILLING_CHECKOUT_EMAIL_SECRET', 'BILLING_PRODUCT_ENTRY_MONTH']) { delete process.env[key]; }
 	});
 	console.log(`${passed} billing checks passed on disposable PostgreSQL.`);
 }

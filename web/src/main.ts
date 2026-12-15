@@ -287,14 +287,15 @@ async function onBillingClick(event: Event) {
     paintBilling(section);
     return;
   }
-  if (!target.closest('#start-checkout')) {
+  const plan = target.closest<HTMLButtonElement>('[data-plan-checkout]')?.dataset.planCheckout;
+  if (!plan && !target.closest('#start-checkout')) {
     return;
   }
   const status = document.querySelector('#billing-status');
   if (status) {
     status.textContent = 'Открываем оплату…';
   }
-  const response = await api('/api/billing/checkout');
+  const response = await api(`/api/billing/checkout${plan ? `?product=${encodeURIComponent(plan)}` : ''}`);
   const payload = await response.json().catch(() => null) as { url?: string; error?: string } | null;
   if (!response.ok || !payload?.url?.startsWith('https://')) {
     if (status) {

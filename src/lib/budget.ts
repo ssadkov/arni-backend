@@ -192,7 +192,8 @@ export async function settleBudget(id: string, usage: ReportedUsage | null, reje
 		const balanceReserved = reservation.reservedMicros - reservation.walletMicros - reservation.periodMicros;
 		// A bonus-only request never authorized a debit from the main balance.
 		const balanceActual = balanceReserved === 0 ? 0 : actual - walletActual - periodActual;
-		const charged = walletActual + balanceActual;
+		// What the user paid from any source, plan period included: the expense list and chat totals read this.
+		const charged = walletActual + periodActual + balanceActual;
 		const refund = balanceReserved - balanceActual;
 		const walletRefund = reservation.walletMicros - walletActual;
 		const periodRefund = reservation.periodMicros - periodActual;

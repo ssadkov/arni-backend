@@ -35,7 +35,7 @@ import { client } from './llm/bedrock';
 import { recordModelRequest } from './modelRequests';
 import { requestClient } from './requestClient';
 import { AMAZON_BONUS_MODELS } from './tariffPeriod';
-import { tariffPlan, type ImageQuality, type TariffPlan } from './tariffs';
+import { LAUNCH_MARKUP_PERCENT, tariffPlan, type ImageQuality, type TariffPlan } from './tariffs';
 
 export {
 	IMAGE_MODEL,
@@ -326,7 +326,8 @@ async function runImageJob(userId: string, requestKey: string, job: ImageJob, ch
 		let raw: Buffer;
 		let seed: string | undefined;
 		if (job.funding !== 'free') {
-			const markupPercent = await markupPercentFor({ source: job.source, model: job.model, operation: 'image' });
+			// Images paid from a plan period are billed at the plan markup, like the plan's chat models.
+			const markupPercent = job.funding === 'period' ? LAUNCH_MARKUP_PERCENT : await markupPercentFor({ source: job.source, model: job.model, operation: 'image' });
 			const reservation = await reserveBudget(userId, job.model, job.source, applyMarkup(job.costMicros, markupPercent), 0, 0, {
 				requestId: row.id,
 				requestedModel: job.model,

@@ -9,6 +9,16 @@ export type BillingPayload = {
     input: string | null; output: string | null;
     inputAmount: number | null; outputAmount: number | null;
   }>;
+  /** Absent on an older API. */
+  plansOpen?: boolean;
+  plans?: PlanOffer[];
+  plan?: CurrentPlan | null;
+};
+
+export type PlanOffer = { id: string; title: string; monthRub: number; yearRub: number; models: string[]; month: boolean; year: boolean };
+export type CurrentPlan = {
+  id: string; title: string; models: string[]; paidUntil: string | null; periodEndsAt: string | null;
+  periodLeftMicros: number; periodGrantedMicros: number; amazonLeftMicros: number;
 };
 
 export type TariffSortKey = 'name' | 'provider' | 'output' | 'input';
@@ -25,6 +35,7 @@ export function toggleTariffSort(key: TariffSortKey) {
 }
 
 const SECTIONS = [
+  ['plan', 'Тариф'],
   ['topup', 'Пополнить'],
   ['payments', 'Пополнения'],
   ['expenses', 'Расходы'],
@@ -83,18 +94,54 @@ function when(value: string) {
   return new Date(value).toLocaleString('ru-RU', { timeZone: 'Asia/Qyzylorda' });
 }
 
+function day(value: string | null) {
+  return value ? new Date(value).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Qyzylorda' }) : '—';
+}
+
+function rubles(value: number) {
+  return `${value.toLocaleString('ru-RU')} ₽`;
+}
+
+/** Tariff tab: what is bought and left now, then the plans on sale with month and year buttons. */
+function planSection(payload: BillingPayload, rate: number | null) {
+  const current = payload.plan;
+  let html = '';
+  if (current) {
+    html += `<div class="plan-current"><p><strong>Тариф «${escapeHtml(current.title)}»</strong>, оплачен до ${escapeHtml(day(current.paidUntil))}.</p>`
+      + `<p>В этом периоде осталось <strong>${rub(current.periodLeftMicros, rate)}</strong> из ${rub(current.periodGrantedMicros, rate)}, период до ${escapeHtml(day(current.periodEndsAt))}. Остаток периода не переносится.</p>`
+      + (current.amazonLeftMicros > 0 ? `<p>Бонус Amazon: ${rub(current.amazonLeftMicros, rate)} на картинки и Claude Sonnet 4.5.</p>` : '')
+      + `<p class="muted">Модели тарифа: ${escapeHtml(current.models.join(', '))}.</p></div>`;
+  }
+  const offers = payload.plans ?? [];
+  if (!payload.plansOpen || offers.length === 0) {
+    return html || '<p class="muted">Тарифы скоро появятся. Пока можно пополнить баланс.</p>';
+  }
+  html += '<div class="plan-cards">' + offers.map(offer => {
+    const buttons = [
+      offer.month ? `<button type="button" class="primary" data-plan-checkout="${escapeHtml(offer.id)}-month">${rubles(offer.monthRub)} в месяц</button>` : '',
+      offer.year ? `<button type="button" data-plan-checkout="${escapeHtml(offer.id)}-year">${rubles(offer.yearRub)} в год</button>` : '',
+    ].join('');
+    return `<section class="plan-card"><h3>${escapeHtml(offer.title)}${current?.id === offer.id ? ' · ваш тариф' : ''}</h3>`
+      + `<p class="muted">${escapeHtml(offer.models.join(', '))}</p><div class="plan-buttons">${buttons}</div></section>`;
+  }).join('') + '</div>';
+  return html + '<p class="muted">Каждые 30 дней на счёт тарифа приходит сумма месяца. Покупка того же тарифа продлевает оплату, другой тариф открывает новый период.</p>';
+}
+
 const KIND: Record<string, string> = { grant: 'Бесплатно', payment: 'Оплата', payment_refund: 'Возврат' };
 
 export function renderBilling(payload: BillingPayload, section: BillingSection) {
   const rate = payload.rates.RUB;
-  const tabs = SECTIONS.map(([id, label]) => `<button type="button" data-billing-section="${id}" aria-pressed="${id === section}">${label}</button>`).join('');
+  const showPlan = Boolean(payload.plansOpen || payload.plan);
+  const tabs = SECTIONS.filter(([id]) => id !== 'plan' || showPlan).map(([id, label]) => `<button type="button" data-billing-section="${id}" aria-pressed="${id === section}">${label}</button>`).join('');
   const budget = payload.budget;
   const term = !budget ? '' : new Date(budget.validUntil).getUTCFullYear() >= 2099 ? 'без срока' : `до ${budget.validUntil.slice(0, 10)}`;
   const summary = budget
     ? `<p>Остаток <strong>${rub(Math.max(0, budget.balanceMicros), rate)}</strong>, ${term}.${budget.limitsEnabled ? '' : ' Лимиты на 5 часов и неделю сняты.'}${rate ? ` Курс ${rate} ₽ за 1 USD.` : ''}</p>`
     : '<p>Платного баланса пока нет. Пополнение откроет его без срока.</p>';
   let body = summary;
-  if (section === 'topup') {
+  if (section === 'plan') {
+    body += planSection(payload, rate);
+  } else if (section === 'topup') {
     body += payload.checkoutReady
       ? '<p>Сумму вы вводите на странице оплаты. После оплаты остаток обновится по уведомлению.</p><button id="start-checkout" class="primary" type="button">Перейти к оплате</button>'
       : '<p>Оплата ещё не настроена.</p>';
