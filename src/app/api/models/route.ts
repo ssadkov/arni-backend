@@ -11,7 +11,7 @@ import { markedPerMillion, markupTable, percentFromTable } from '@/lib/billingMa
 import { geminiPickerAllowed, geminiPickerCatalog } from '@/lib/llm/gemini';
 import { paidDeepSeekRow, TRIAL_MAX_OUTPUT_TOKENS, trialAllowed, trialCatalogRow } from '@/lib/llm/trialModel';
 import { readDeepSeekBonus } from '@/lib/deepSeekBonus';
-import { planAllowsModel, planRouterModels, tariffPlan, type TariffPlan } from '@/lib/tariffs';
+import { planAllowsModel, planMarkupPercent, planRouterModels, tariffPlan, type TariffPlan } from '@/lib/tariffs';
 import { AMAZON_BONUS_MODELS } from '@/lib/tariffPeriod';
 import { PAID_DEEPSEEK_MODEL } from '@/lib/llm/trialModel';
 import { defaultFreeModelId, isRecommendedModel, pickBedrockModels, pickFreeModels } from '@/lib/modelPicker';
@@ -89,7 +89,8 @@ export async function GET(req: NextRequest) {
 		const trialRow = trial && !bonus ? trialCatalogRow(router, TRIAL_MAX_OUTPUT_TOKENS) : null;
 		// Paying accounts get DeepSeek from their budget, listed first among the paid models.
 		const paidBase = managed ? paidDeepSeekRow(router, TRIAL_MAX_OUTPUT_TOKENS) : null;
-		const percentFor = (id: string) => percentFromTable(markups, { source: 'openrouter', model: id });
+		// The plan's own models are shown at the plan markup they are billed at.
+		const percentFor = (id: string) => planMarkupPercent(plan, id) ?? percentFromTable(markups, { source: 'openrouter', model: id });
 		const markedRate = (value: unknown, percent: number) => {
 			const amount = Number(value);
 			return Number.isFinite(amount) ? String(markedPerMillion(amount * 1_000_000, percent) / 1_000_000) : value;

@@ -31,6 +31,8 @@ export type ImageQuality = 'medium' | 'high' | 'max';
 
 export type TariffPlan = {
 	id: PlanId;
+	/** Name shown to buyers; matches the AutoOffice product names. */
+	title: string;
 	/** Month and year prices in kopecks. The period credit equals the month price. */
 	monthKopecks: number;
 	yearKopecks: number;
@@ -43,6 +45,7 @@ export type TariffPlan = {
 export const TARIFF_PLANS: readonly TariffPlan[] = [
 	{
 		id: 'entry',
+		title: 'Старт',
 		monthKopecks: 99_000,
 		yearKopecks: 999_000,
 		forSale: true,
@@ -51,14 +54,17 @@ export const TARIFF_PLANS: readonly TariffPlan[] = [
 	},
 	{
 		id: 'main',
+		title: 'Профи',
 		monthKopecks: 299_000,
-		yearKopecks: 2_990_000,
+		// AutoOffice product 1721 is priced 29 990 ₽, in line with 9 990 ₽ for the entry year.
+		yearKopecks: 2_999_000,
 		forSale: true,
 		models: MAIN_MODELS,
 		imageQualities: ['medium', 'high', 'max'],
 	},
 	{
 		id: 'programmer',
+		title: 'Программист',
 		monthKopecks: 999_000,
 		yearKopecks: 9_990_000,
 		forSale: false,
@@ -73,6 +79,28 @@ export const TARIFF_PLANS: readonly TariffPlan[] = [
  */
 export function tariffsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 	return env.TARIFFS_ENABLED === 'true';
+}
+
+/** Names for the plan cards; the picker shows the catalog's own names. */
+export const PLAN_MODEL_LABELS: Record<string, string> = {
+	[DEEPSEEK_MODEL]: 'DeepSeek V4.1 Flash', [LUNA_MODEL]: 'GPT-6 Luna', [HAIKU_MODEL]: 'Claude Haiku 5.5',
+	[SONNET_MODEL]: 'Claude Sonnet 5.5', [KIMI_MODEL]: 'Kimi K2.5', [OPUS_MODEL]: 'Claude Opus 5.5', [TERRA_MODEL]: 'GPT-5.6 Terra',
+};
+
+/**
+ * A plan's own models are billed at the launch markup, from the period and from a top-up alike.
+ * Everything else, and every account without a plan, keeps the markup table. Null means "use the table".
+ */
+export function planMarkupPercent(plan: TariffPlan | null, model: string): number | null {
+	return plan && planAllowsModel(plan, model) ? LAUNCH_MARKUP_PERCENT : null;
+}
+
+export type PlanCheckout = `${PlanId}-${'month' | 'year'}`;
+
+/** AutoOffice product id for a plan checkout, or '' when the product is not configured. */
+export function planProductId(planId: PlanId, term: 'month' | 'year', env: NodeJS.ProcessEnv = process.env): string {
+	const key = Object.entries(PLAN_PRODUCTS).find(([, spec]) => spec.planId === planId && spec.term === term)?.[0];
+	return key ? (env[key] || '').trim() : '';
 }
 
 /** Paid OpenRouter models a plan holder can pick: the plan's own, then those paid from a top-up only. */

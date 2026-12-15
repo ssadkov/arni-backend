@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { plansForSale, periodWindows, planAllowsImageQuality, planAllowsModel, planRouterModels, tariffPlan, tariffsEnabled } from './tariffs.ts';
+import { LAUNCH_MARKUP_PERCENT, plansForSale, periodWindows, planAllowsImageQuality, planAllowsModel, planMarkupPercent, planProductId, planRouterModels, tariffPlan, tariffsEnabled } from './tariffs.ts';
 
 test('entry sells DeepSeek, Luna and Haiku at the published prices', () => {
 	const entry = tariffPlan('entry');
@@ -46,5 +46,23 @@ test('tariffs stay hidden unless switched on, and plan holders get the plan and 
 	}, {
 		hidden: [false, false, true],
 		models: ['deepseek/deepseek-v4.1-flash-1017', 'openai/gpt-6-luna', 'anthropic/claude-haiku-5.5', 'openai/gpt-5.6-sol-pro', 'moonshotai/kimi-k3.1-pro'],
+	});
+});
+
+test('plan models bill at the launch markup, the rest keeps the table, and each plan term maps to its AutoOffice product', () => {
+	const entry = tariffPlan('entry');
+	const main = tariffPlan('main');
+	assert.ok(entry && main);
+	const env = { BILLING_PRODUCT_ENTRY_MONTH: '1717', BILLING_PRODUCT_ENTRY_YEAR: '1719', BILLING_PRODUCT_MAIN_MONTH: '1723', BILLING_PRODUCT_MAIN_YEAR: ' 1721 ' };
+	assert.deepEqual({
+		titles: [entry.title, main.title],
+		mainYear: main.yearKopecks,
+		markup: [planMarkupPercent(entry, 'openai/gpt-6-luna'), planMarkupPercent(entry, 'anthropic/claude-sonnet-5.5'), planMarkupPercent(null, 'openai/gpt-6-luna')],
+		products: [planProductId('entry', 'month', env), planProductId('entry', 'year', env), planProductId('main', 'month', env), planProductId('main', 'year', env), planProductId('programmer', 'month', env)],
+	}, {
+		titles: ['Старт', 'Профи'],
+		mainYear: 2_999_000,
+		markup: [LAUNCH_MARKUP_PERCENT, null, null],
+		products: ['1717', '1719', '1723', '1721', ''],
 	});
 });

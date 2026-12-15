@@ -31,7 +31,7 @@ import { isFreeRouterId, isPromoFreeId } from '@/lib/llm/freeModels.js';
 import { freeRequestBody, routerCatalog, routerModel, zeroPrice } from '@/lib/llm/openRouterCatalog';
 import { requestClient } from '@/lib/requestClient';
 import { retryEmptyStream } from '@/lib/llm/emptyStreamRetry';
-import { planRouterModels, tariffPlan } from '@/lib/tariffs';
+import { planMarkupPercent, planRouterModels, tariffPlan } from '@/lib/tariffs';
 
 export const maxDuration = 300;
 
@@ -241,7 +241,7 @@ export async function POST(req: NextRequest) {
       const model = forcedBedrockModel || body.model;
       if (typeof model !== 'string' || !model) { throw new BudgetError('invalid_model', 'Выберите модель.', 400); }
       const price = await budgetPrice(body, provider, model);
-      const markupPercent = await markupPercentFor({ source: provider, model, operation: 'chat' });
+      const markupPercent = planMarkupPercent(plan, model) ?? await markupPercentFor({ source: provider, model, operation: 'chat' });
       const reservation = await reserveBudget(user.id, model, provider, applyMarkup(price.reservedMicros, markupPercent), price.input, price.output,
         { requestId, requestedModel, chatId, client, markupPercent, cacheReadPerMillion: price.cacheReadPerMillion, cacheWritePerMillion: price.cacheWritePerMillion, imageCount: images, region: provider === 'bedrock' ? modelCapabilities(trackedModel).region || process.env.AWS_REGION || 'us-east-1' : undefined });
       budgetReservationId = reservation.id;
