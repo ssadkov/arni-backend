@@ -49,9 +49,9 @@
       "priceMonthlyRub": 990,
       "priceYearlyRub": 9990,
       "name": {
-        "ru": "Arni",
-        "kk": "Arni",
-        "en": "Arni"
+        "ru": "Старт",
+        "kk": "Старт",
+        "en": "Start"
       },
       "blurb": {
         "ru": "Для личной работы каждый день",
@@ -60,25 +60,28 @@
       },
       "features": {
         "ru": [
-          "990 ₽ в месяц или 9 990 ₽ в год",
-          "Платные модели после регистрации и оплаты",
-          "Сначала регистрация, оплата — в кабинете"
+          "DeepSeek V4.1 Flash, GPT-6 Luna и Claude Haiku 5.5",
+          "Каждые 30 дней 990 ₽ на запросы к моделям тарифа",
+          "Бонус Amazon 495 ₽ на картинки и Claude Sonnet 4.5",
+          "Оплата в кабинете после регистрации"
         ],
         "kk": [
-          "Айына 990 ₽ немесе жылына 9 990 ₽",
-          "Тіркелу мен төлемнен кейін ақылы модельдер",
-          "Алдымен тіркелу, төлем — кабинетте"
+          "DeepSeek V4.1 Flash, GPT-6 Luna және Claude Haiku 5.5",
+          "Әр 30 күн сайын тариф модельдеріне 990 ₽",
+          "Суреттер мен Claude Sonnet 4.5 үшін Amazon бонусы 495 ₽",
+          "Тіркелгеннен кейін кабинетте төлеу"
         ],
         "en": [
-          "990 ₽ per month or 9,990 ₽ per year",
-          "Paid models after sign-up and payment",
-          "Sign up first, then pay in the account"
+          "DeepSeek V4.1 Flash, GPT-6 Luna and Claude Haiku 5.5",
+          "990 ₽ for model requests every 30 days",
+          "495 ₽ Amazon bonus for images and Claude Sonnet 4.5",
+          "Pay in the account after sign-up"
         ]
       },
       "cta": {
-        "ru": "Зарегистрироваться",
-        "kk": "Тіркелу",
-        "en": "Sign up"
+        "ru": "Купить в кабинете",
+        "kk": "Кабинетте сатып алу",
+        "en": "Buy in the account"
       }
     },
     {
@@ -86,11 +89,11 @@
       "featured": false,
       "kind": "subscription",
       "priceMonthlyRub": 2990,
-      "priceYearlyRub": 29900,
+      "priceYearlyRub": 29990,
       "name": {
-        "ru": "Arni Pro",
-        "kk": "Arni Pro",
-        "en": "Arni Pro"
+        "ru": "Профи",
+        "kk": "Профи",
+        "en": "Pro"
       },
       "blurb": {
         "ru": "Больше запаса на активную работу",
@@ -99,25 +102,28 @@
       },
       "features": {
         "ru": [
-          "2 990 ₽ в месяц или 29 900 ₽ в год",
-          "Тот же вход через кабинет после регистрации",
-          "Оплата в рублях"
+          "Всё из «Старта», плюс Claude Sonnet 5.5 и Kimi K2.5",
+          "Каждые 30 дней 2 990 ₽ на запросы к моделям тарифа",
+          "Картинки в высоком и максимальном качестве",
+          "Бонус Amazon 1 495 ₽ на картинки и Claude Sonnet 4.5"
         ],
         "kk": [
-          "Айына 2 990 ₽ немесе жылына 29 900 ₽",
-          "Тіркелгеннен кейін кабинет арқылы кіру",
-          "Төлем рубльмен; KZ үшін теңгедегі бағдар"
+          "«Старттағы» барлығы, қосымша Claude Sonnet 5.5 және Kimi K2.5",
+          "Әр 30 күн сайын тариф модельдеріне 2 990 ₽",
+          "Жоғары және ең жоғары сападағы суреттер",
+          "Суреттер мен Claude Sonnet 4.5 үшін Amazon бонусы 1 495 ₽"
         ],
         "en": [
-          "2,990 ₽ per month or 29,900 ₽ per year",
-          "Same account flow after registration",
-          "Priced in RUB; KZ pages show a tenge estimate"
+          "Everything in Start, plus Claude Sonnet 5.5 and Kimi K2.5",
+          "2,990 ₽ for model requests every 30 days",
+          "High and maximum quality images",
+          "1,495 ₽ Amazon bonus for images and Claude Sonnet 4.5"
         ]
       },
       "cta": {
-        "ru": "Зарегистрироваться",
-        "kk": "Тіркелу",
-        "en": "Sign up"
+        "ru": "Купить в кабинете",
+        "kk": "Кабинетте сатып алу",
+        "en": "Buy in the account"
       }
     },
     {
