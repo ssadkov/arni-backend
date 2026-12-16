@@ -131,7 +131,8 @@ const KIND: Record<string, string> = { grant: 'Бесплатно', payment: 'О
 
 export function renderBilling(payload: BillingPayload, section: BillingSection) {
   const rate = payload.rates.RUB;
-  const showPlan = Boolean(payload.plansOpen || payload.plan);
+  // The account button opens this tab directly, so it stays visible and explains itself while plans are closed.
+  const showPlan = Boolean(payload.plansOpen || payload.plan || section === 'plan');
   const tabs = SECTIONS.filter(([id]) => id !== 'plan' || showPlan).map(([id, label]) => `<button type="button" data-billing-section="${id}" aria-pressed="${id === section}">${label}</button>`).join('');
   const budget = payload.budget;
   const term = !budget ? '' : new Date(budget.validUntil).getUTCFullYear() >= 2099 ? 'без срока' : `до ${budget.validUntil.slice(0, 10)}`;
