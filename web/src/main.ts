@@ -495,6 +495,7 @@ function renderApp() {
       <div class="account-content">
         <div class="limits" id="limits">${limitsHtml()}</div>
         <div class="billing-links">
+          <button id="show-plan" type="button" class="primary">Тариф</button>
           <button id="show-topup" type="button">Пополнить</button>
           <button id="show-payments" type="button">Пополнения</button>
           <button id="show-expenses" type="button">Расходы</button>
@@ -529,7 +530,7 @@ function renderApp() {
   document.querySelector('#sign-out')?.addEventListener('click', signOut);
   document.querySelector('#new-chat')?.addEventListener('click', newChat);
   document.querySelector('#show-account')?.addEventListener('click', () => document.querySelector<HTMLDialogElement>('#account-dialog')?.showModal());
-  for (const section of ['topup', 'payments', 'expenses', 'tariffs'] as const) {
+  for (const section of ['plan', 'topup', 'payments', 'expenses', 'tariffs'] as const) {
     document.querySelector(`#show-${section}`)?.addEventListener('click', () => { void showBilling(section); });
   }
   document.querySelector('#billing-body')?.addEventListener('click', event => { void onBillingClick(event); });
