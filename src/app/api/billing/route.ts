@@ -11,49 +11,49 @@ import { routerCatalog } from '@/lib/llm/openRouterCatalog';
 import { PAID_DEEPSEEK_MODEL } from '@/lib/llm/trialModel';
 import { webJson, webOptions } from '@/lib/webCors';
 import { webUser } from '@/lib/webSession';
-import { PLAN_MODEL_LABELS, planMarkupPercent, plansForSale, planProductId, tariffPlan, tariffsEnabled, type TariffPlan } from '@/lib/tariffs';
-import { AMAZON_BONUS_KIND, TARIFF_PERIOD_KIND } from '@/lib/tariffPeriod';
+import { LAUNCH_MARKUP_PERCENT, PLAN_MODEL_LABELS, planAllowsModel, planMarkupPercent, plansForSale, planProductId, planRouterModels, tariffPlan, tariffsEnabled, type TariffPlan } from '@/lib/tariffs';
+import { planState, rollTariffIfElapsed } from '@/lib/tariffAccount';
+import { AMAZON_BONUS_KIND, TARIFF_PERIOD_KIND, amazonBonusEnabled, amazonBonusMicros } from '@/lib/tariffPeriod';
 
 export const dynamic = 'force-dynamic';
 
-/** Paid DeepSeek is billed from the account budget at the OpenRouter price plus markup. Catalog failure leaves the other rows. */
+/** Paid OpenRouter models billed from the account budget or plan period, at the active markup. Catalog failure leaves the other rows. */
 async function openRouterTariffs(markups: Map<string, number>, rubRate: number | null, plan: TariffPlan | null) {
 	try {
-		const row = (await routerCatalog()).find(model => model.id === PAID_DEEPSEEK_MODEL);
-		const prompt = Number(row?.pricing?.prompt);
-		const completion = Number(row?.pricing?.completion);
-		if (!row || !Number.isFinite(prompt) || !Number.isFinite(completion)) { return []; }
-		const percent = planMarkupPercent(plan, row.id) ?? percentFromTable(markups, { source: 'openrouter', model: row.id });
-		const price = (perToken: number) => {
-			const amount = Math.round(markedPerMillion(perToken * 1_000_000, percent) * 1_000_000);
-			return { text: formatBillingRub(amount, rubRate), amount };
-		};
-		const input = price(prompt);
-		const output = price(completion);
-		return [{
-			id: row.id, name: row.name, provider: 'OpenRouter',
-			input: input.text, output: output.text, inputAmount: input.amount, outputAmount: output.amount,
-		}];
+		const catalog = await routerCatalog();
+		const open = tariffsEnabled();
+		const saleModels = plansForSale();
+		const modelIds = plan
+			? [...new Set([PAID_DEEPSEEK_MODEL, ...planRouterModels(plan)])]
+			: open
+				? [...new Set([PAID_DEEPSEEK_MODEL, ...saleModels.flatMap(item => item.models).filter(id => id.includes('/'))])]
+				: [PAID_DEEPSEEK_MODEL];
+		const rows = [];
+		for (const id of modelIds) {
+			const row = catalog.find(model => model.id === id);
+			const prompt = Number(row?.pricing?.prompt);
+			const completion = Number(row?.pricing?.completion);
+			if (!row || !Number.isFinite(prompt) || !Number.isFinite(completion)) { continue; }
+			const percent = planMarkupPercent(plan, row.id)
+				?? (open && saleModels.some(item => planAllowsModel(item, row.id))
+					? LAUNCH_MARKUP_PERCENT
+					: percentFromTable(markups, { source: 'openrouter', model: row.id }));
+			const price = (perToken: number) => {
+				const amount = Math.round(markedPerMillion(perToken * 1_000_000, percent) * 1_000_000);
+				return { text: formatBillingRub(amount, rubRate), amount };
+			};
+			const input = price(prompt);
+			const output = price(completion);
+			rows.push({
+				id: row.id, name: row.name, provider: 'OpenRouter',
+				input: input.text, output: output.text, inputAmount: input.amount, outputAmount: output.amount,
+			});
+		}
+		return rows;
 	} catch (error) {
 		console.error('OpenRouter tariff is unavailable:', error instanceof Error ? error.name : 'unknown');
 		return [];
 	}
-}
-
-type PlanWallet = { kind: string; balanceMicros: number; grantedMicros: number; expiresAt: Date };
-
-/** What the buyer needs: which plan, until when it is paid, and what is left in this 30-day period. */
-function planState(plan: TariffPlan, budget: { paidUntil: Date | null; periodEndsAt: Date | null }, wallets: PlanWallet[]) {
-	const now = new Date();
-	const live = (kind: string) => wallets.find(item => item.kind === kind && now < item.expiresAt) ?? null;
-	const period = live(TARIFF_PERIOD_KIND);
-	const amazon = live(AMAZON_BONUS_KIND);
-	return {
-		id: plan.id, title: plan.title, models: plan.models.map(id => PLAN_MODEL_LABELS[id] || id),
-		paidUntil: budget.paidUntil?.toISOString() ?? null, periodEndsAt: budget.periodEndsAt?.toISOString() ?? null,
-		periodLeftMicros: period?.balanceMicros ?? 0, periodGrantedMicros: period?.grantedMicros ?? 0,
-		amazonLeftMicros: amazon?.balanceMicros ?? 0,
-	};
 }
 
 export function OPTIONS(req: NextRequest) {
@@ -63,7 +63,8 @@ export function OPTIONS(req: NextRequest) {
 export async function GET(req: NextRequest) {
 	try {
 		const { user } = await webUser(req);
-		const [budget, rates, markups, entries, usage, models, wallet, planWallets] = await Promise.all([
+		const now = new Date();
+		const [initialBudget, rates, markups, entries, usage, models, wallet] = await Promise.all([
 			prisma.accountBudget.findUnique({ where: { userId: user.id } }),
 			billingRates(),
 			markupTable(),
@@ -78,6 +79,10 @@ export async function GET(req: NextRequest) {
 			}),
 			modelsAllowedForUser(user.id),
 			readDeepSeekBonus(user.id),
+		]);
+		const rolled = await rollTariffIfElapsed(user.id, initialBudget, now);
+		const [budget, planWallets] = await Promise.all([
+			rolled ? prisma.accountBudget.findUnique({ where: { userId: user.id } }) : Promise.resolve(initialBudget),
 			prisma.budgetWallet.findMany({ where: { userId: user.id, kind: { in: [TARIFF_PERIOD_KIND, AMAZON_BONUS_KIND] } } }),
 		]);
 		const plan = budget?.planId ? tariffPlan(budget.planId) : null;
@@ -104,7 +109,7 @@ export async function GET(req: NextRequest) {
 		];
 		return webJson(req, {
 			rates, checkoutReady: checkoutConfigured(),
-			budget: budget ? budgetSnapshot(budget, new Date(), wallet) : null,
+			budget: budget ? budgetSnapshot(budget, now, wallet) : null,
 			entries: entries.map(({ key, ...entry }) => ({ ...entry, bonus: key.startsWith(`${DEEPSEEK_BONUS_LEDGER}:`) })),
 			usage, tariffs,
 			// Plans are offered only while tariffs are on and a product exists; a bought plan is always shown.
@@ -112,9 +117,11 @@ export async function GET(req: NextRequest) {
 			plans: tariffsEnabled() ? plansForSale().map(item => ({
 				id: item.id, title: item.title, monthRub: item.monthKopecks / 100, yearRub: item.yearKopecks / 100,
 				models: item.models.map(id => PLAN_MODEL_LABELS[id] || id),
+				imageQualities: [...item.imageQualities],
+				amazonBonusRub: amazonBonusEnabled() ? Math.round(amazonBonusMicros(item.monthKopecks / 100, item.monthKopecks)) : 0,
 				month: Boolean(planProductId(item.id, 'month')), year: Boolean(planProductId(item.id, 'year')),
 			})) : [],
-			plan: plan && budget ? planState(plan, budget, planWallets) : null,
+			plan: plan && budget ? planState(plan, budget, planWallets, now) : null,
 		});
 	} catch (error) {
 		const known = error instanceof BudgetError;

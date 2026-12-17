@@ -1,5 +1,5 @@
 import './style.css';
-import { billingSection, renderBilling, toggleTariffSort, type BillingPayload, type BillingSection, type TariffSortKey } from './billing';
+import { billingSection, canShowTopUp, isPlanActive, renderBilling, toggleTariffSort, type BillingPayload, type BillingSection, type CurrentPlan, type TariffSortKey } from './billing';
 import { captureDesktopRequest, pendingDesktopRequest, startDesktopApproval } from './desktopAuth';
 import { renderMarkdown } from './markdown';
 
@@ -8,6 +8,7 @@ const TOKEN_KEY = 'arni.web.token';
 const MODEL_KEY = 'arni.web.model';
 const IMAGE_GEN_MODEL_KEY = 'arni.web.imageGenModel';
 const FREE_ONLY_KEY = 'arni.web.freeOnly';
+const PENDING_BILLING_KEY = 'arni.web.billingSection';
 
 type Chat = { id: string; title: string; updatedAt: string };
 type Hit = { title: string; url: string; snippet: string };
@@ -25,6 +26,9 @@ type Bonus = {
 };
 type Account = {
   email: string;
+  plan?: string;
+  tariffPlan?: CurrentPlan | null;
+  plansOpen?: boolean;
   freeSteps: { remaining: number; limit: number; resetsAt: string };
   budget?: {
     enabled: boolean;
@@ -187,12 +191,16 @@ async function refreshImageConfig() {
 }
 
 async function boot() {
+  const initialSection = billingSection(location.hash);
+  if (initialSection) {
+    sessionStorage.setItem(PENDING_BILLING_KEY, initialSection);
+  }
   const params = new URLSearchParams(location.search);
   const code = params.get('code');
   const error = params.get('error');
   captureDesktopRequest(params);
   if (code || error || params.has('desktop_request')) {
-    history.replaceState({}, '', '/');
+    history.replaceState({}, '', `/${location.hash}`);
   }
   if (code) {
     const response = await fetch(`${API}/api/web/auth/session`, {
@@ -241,6 +249,8 @@ async function enterApp() {
 }
 
 let billingPayload: BillingPayload | null = null;
+let activeBillingSection: BillingSection | null = null;
+let billingRequest = 0;
 
 async function showBilling(section: BillingSection) {
   document.querySelector<HTMLDialogElement>('#account-dialog')?.close();
@@ -249,20 +259,43 @@ async function showBilling(section: BillingSection) {
   if (!dialog || !body) {
     return;
   }
+  activeBillingSection = section;
+  const req = ++billingRequest;
   dialog.showModal();
-  if (!billingPayload) {
+  if (billingPayload) {
+    paintBilling(section);
+  } else {
     body.innerHTML = '<p class="muted">Загрузка…</p>';
+  }
+  try {
     const response = await api('/api/billing');
+    if (req !== billingRequest) {
+      return;
+    }
     if (!response.ok) {
-      body.innerHTML = `<p class="error">${escapeHtml(await errorMessage(response))}</p>`;
+      if (!billingPayload) {
+        body.innerHTML = `<p class="error">${escapeHtml(await errorMessage(response))}</p>`;
+      }
       return;
     }
     billingPayload = await response.json() as BillingPayload;
+    if (account) {
+      account.tariffPlan = billingPayload.plan ?? null;
+      account.plansOpen = billingPayload.plansOpen;
+      paintLimits();
+    }
+    if (dialog.open) {
+      paintBilling(activeBillingSection || section);
+    }
+  } catch {
+    if (req === billingRequest && !billingPayload && dialog.open) {
+      body.innerHTML = '<p class="error">Не удалось открыть биллинг.</p>';
+    }
   }
-  paintBilling(section);
 }
 
 function paintBilling(section: BillingSection) {
+  activeBillingSection = section;
   const body = document.querySelector('#billing-body');
   if (!body || !billingPayload) {
     return;
@@ -291,24 +324,45 @@ async function onBillingClick(event: Event) {
   if (!plan && !target.closest('#start-checkout')) {
     return;
   }
+  const checkoutButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#billing-body [data-plan-checkout], #billing-body #start-checkout'));
+  for (const button of checkoutButtons) {
+    button.disabled = true;
+  }
   const status = document.querySelector('#billing-status');
   if (status) {
+    status.className = 'muted';
     status.textContent = 'Открываем оплату…';
   }
-  const response = await api(`/api/billing/checkout${plan ? `?product=${encodeURIComponent(plan)}` : ''}`);
-  const payload = await response.json().catch(() => null) as { url?: string; error?: string } | null;
-  if (!response.ok || !payload?.url?.startsWith('https://')) {
-    if (status) {
-      status.textContent = typeof payload?.error === 'string' ? payload.error : 'Не удалось открыть оплату.';
+  try {
+    const response = await api(`/api/billing/checkout${plan ? `?product=${encodeURIComponent(plan)}` : ''}`);
+    const payload = await response.json().catch(() => null) as { url?: string; error?: string } | null;
+    if (!response.ok || !payload?.url?.startsWith('https://')) {
+      for (const button of checkoutButtons) {
+        button.disabled = false;
+      }
+      if (status) {
+        status.className = 'error';
+        status.textContent = typeof payload?.error === 'string' ? payload.error : 'Не удалось открыть оплату.';
+      }
+      return;
     }
-    return;
+    location.assign(payload.url);
+  } catch {
+    for (const button of checkoutButtons) {
+      button.disabled = false;
+    }
+    if (status) {
+      status.className = 'error';
+      status.textContent = 'Не удалось открыть оплату.';
+    }
   }
-  location.assign(payload.url);
 }
 
 function openHashedBilling() {
-  const section = billingSection(location.hash);
+  const stored = sessionStorage.getItem(PENDING_BILLING_KEY) || '';
+  const section = billingSection(location.hash) || billingSection(stored);
   if (section) {
+    sessionStorage.removeItem(PENDING_BILLING_KEY);
     void showBilling(section);
   }
 }
@@ -341,20 +395,26 @@ function limitsHtml() {
     return '';
   }
   const budget = account.budget;
-  if (!budget) {
+  const plan = account.tariffPlan;
+  const planActive = isPlanActive(plan);
+  if (!budget && !plan) {
     return `<div><strong>${escapeHtml(account.email)}</strong><dl><div><dt>Бесплатные шаги</dt><dd>${account.freeSteps.remaining} из ${account.freeSteps.limit}</dd></div></dl></div>`;
   }
-  const windowLine = (title: string, window: BudgetWindow) => `<div><dt>${title}</dt><dd>${money(window.usedMicros)} / ${money(window.limitMicros)} · ${window.requests}/${window.requestLimit}</dd></div>`;
-  const state = !budget.enabled ? '<p class="error">Доступ приостановлен.</p>'
-    : budget.expired ? '<p class="error">Срок основного доступа истёк.</p>' : '';
-  const term = new Date(budget.validUntil).getUTCFullYear() >= 2099 ? 'без срока' : `до ${escapeHtml(budget.validUntil.slice(0, 10))}`;
+  const formatDate = (iso: string | null) => iso ? new Date(iso).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Qyzylorda' }) : '—';
+  const windowLine = (title: string, window: BudgetWindow) => `<div><dt>${title}</dt><dd>${money(window.usedMicros)} / ${money(window.limitMicros)}${planActive ? '' : ` · ${window.requests}/${window.requestLimit}`}</dd></div>`;
+  const state = budget && !budget.enabled ? '<p class="error">Доступ приостановлен.</p>'
+    : budget && budget.expired ? '<p class="error">Срок основного доступа истёк.</p>' : '';
+  const term = !budget ? '' : new Date(budget.validUntil).getUTCFullYear() >= 2099 ? 'без срока' : `до ${escapeHtml(budget.validUntil.slice(0, 10))}`;
   return `<div><strong>${escapeHtml(account.email)}</strong>${state}<dl>
-    <div><dt>Бюджет</dt><dd>${money(Math.max(0, budget.balanceMicros))} ${term}</dd></div>
-    ${budget.bonus ? `<div><dt>Бонус DeepSeek</dt><dd>${escapeHtml(bonusSummary())}</dd></div>` : ''}
-    ${budget.bonus && activeBonus(budget.bonus) && budget.enabled
+    ${plan ? `<div><dt>Тариф</dt><dd>${planActive ? `«${escapeHtml(plan.title)}» до ${escapeHtml(formatDate(plan.paidUntil))}` : `«${escapeHtml(plan.title)}» закончился ${escapeHtml(formatDate(plan.paidUntil))}`}</dd></div>` : ''}
+    ${planActive && plan ? `<div><dt>Период</dt><dd>${money(plan.periodLeftMicros)} из ${money(plan.periodGrantedMicros)} · до ${escapeHtml(formatDate(plan.periodEndsAt))}</dd></div>` : ''}
+    ${planActive && plan && plan.amazonLeftMicros > 0 ? `<div><dt>Бонус Amazon</dt><dd>${money(plan.amazonLeftMicros)}</dd></div>` : ''}
+    ${budget && (!plan || budget.balanceMicros > 0) ? `<div><dt>${plan ? 'Доп. баланс' : 'Бюджет'}</dt><dd>${money(Math.max(0, budget.balanceMicros))} ${term}</dd></div>` : ''}
+    ${budget?.bonus ? `<div><dt>Бонус DeepSeek</dt><dd>${escapeHtml(bonusSummary())}</dd></div>` : ''}
+    ${budget?.bonus && activeBonus(budget.bonus) && budget.enabled
       ? `<div><dt>Доступно из бонуса</dt><dd>${money(budget.bonus.fiveHour.remainingMicros)} на 5 ч · ${money(budget.bonus.weekly.remainingMicros)} на неделю</dd></div>
          <div><dt>Оплата DeepSeek</dt><dd>Сначала из бонуса, затем из основного баланса</dd></div>` : ''}
-    ${budget.limitsEnabled === false ? '' : `${windowLine('5 часов', budget.fiveHour)}${windowLine('7 дней', budget.weekly)}`}
+    ${budget && budget.limitsEnabled !== false ? `${windowLine('5 часов', budget.fiveHour)}${windowLine('7 дней', budget.weekly)}` : ''}
   </dl></div>`;
 }
 
@@ -381,9 +441,15 @@ function accountSummary() {
   if (!account) {
     return '';
   }
-  const { budget, freeSteps } = account;
-  if (budget?.enabled && !budget.expired) {
-    return `Баланс ${money(Math.max(0, budget.balanceMicros))}`;
+  const { budget, freeSteps, tariffPlan } = account;
+  if (isPlanActive(tariffPlan) && tariffPlan) {
+    return `Тариф «${tariffPlan.title}» · ${money(tariffPlan.periodLeftMicros)}`;
+  }
+  if (tariffPlan) {
+    return `Тариф «${tariffPlan.title}» истёк`;
+  }
+  if (budget?.enabled && !budget.expired && budget.balanceMicros > 0) {
+    return `Баланс ${money(budget.balanceMicros)}`;
   }
   return freeSteps ? `Бесплатные шаги · ${freeSteps.remaining} из ${freeSteps.limit}` : '';
 }
@@ -496,10 +562,10 @@ function renderApp() {
         <div class="limits" id="limits">${limitsHtml()}</div>
         <div class="billing-links">
           <button id="show-plan" type="button" class="primary">Тариф</button>
-          <button id="show-topup" type="button">Пополнить</button>
+          <button id="show-topup" type="button"${canShowTopUp(account?.plansOpen, account?.tariffPlan) ? '' : ' hidden'}>Пополнить</button>
           <button id="show-payments" type="button">Пополнения</button>
           <button id="show-expenses" type="button">Расходы</button>
-          <button id="show-tariffs" type="button">Тарифы</button>
+          <button id="show-tariffs" type="button">Цены моделей</button>
         </div>
         <div class="actions">
           <button id="show-memory" type="button">Память</button>
@@ -509,7 +575,7 @@ function renderApp() {
     </dialog>
     <dialog id="billing-dialog" aria-labelledby="billing-heading">
       <div class="dialog-header">
-        <h2 id="billing-heading">Биллинг</h2>
+        <h2 id="billing-heading">Тариф и баланс</h2>
         <form method="dialog"><button class="icon-button" aria-label="Закрыть">${icon('close')}</button></form>
       </div>
       <div class="account-content" id="billing-body"></div>
@@ -639,6 +705,10 @@ function paintLimits() {
     const text = bonusSummary();
     bonus.textContent = text ? `Бонус DeepSeek · ${text}` : '';
   }
+  const topup = document.querySelector<HTMLButtonElement>('#show-topup');
+  if (topup) {
+    topup.hidden = !canShowTopUp(account?.plansOpen, account?.tariffPlan);
+  }
 }
 
 async function openMemory() {
@@ -767,7 +837,7 @@ function paintImageGenModels() {
   }
   const current = selectedImageGenModel();
   options.innerHTML = imageModels.map(model => `<button type="button" class="image-gen-option" data-image-model="${escapeHtml(model.id)}" aria-pressed="${model.id === current}">
-    <span><strong>${escapeHtml(model.name)}</strong><small>${escapeHtml(model.modelName || model.id)} · ${usd(model.costMicros)} · ${escapeHtml(model.description)}</small></span>
+    <span><strong>${escapeHtml(model.name)}</strong><small>${escapeHtml(model.modelName || model.id)} · ${money(model.costMicros)} · ${escapeHtml(model.description)}</small></span>
     ${model.id === current ? icon('check') : ''}
   </button>`).join('');
   options.querySelectorAll<HTMLButtonElement>('[data-image-model]').forEach(button => button.addEventListener('click', () => {
@@ -1172,7 +1242,7 @@ async function send(draw: boolean) {
   sending = true;
   setToolsOpen(false);
   setStatus(draw
-    ? `Создаём изображение${imageGenCard ? ` · ${imageGenCard.name} · ${imageGenCard.modelName || imageGenCard.id} · ${usd(imageGenCard.costMicros)}` : ''}…`
+    ? `Создаём изображение${imageGenCard ? ` · ${imageGenCard.name} · ${imageGenCard.modelName || imageGenCard.id} · ${money(imageGenCard.costMicros)}` : ''}…`
     : 'Готовим ответ…');
   paintChats();
   paintComposer();
@@ -1272,6 +1342,10 @@ async function streamReply(body: ReadableStream<Uint8Array>, text: string, image
 function signOut() {
   clearAttachment();
   chatListRequest++;
+  billingRequest++;
+  billingPayload = null;
+  activeBillingSection = null;
+  account = null;
   chats = [];
   chatsLoading = false;
   chatsError = false;

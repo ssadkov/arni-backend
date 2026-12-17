@@ -5,6 +5,9 @@ import { accountPayload } from '@/lib/freeSteps';
 import { budgetSnapshot } from '@/lib/budget';
 import { readDeepSeekBonus } from '@/lib/deepSeekBonus';
 import { billingRates } from '@/lib/billingCurrency';
+import { planState, rollTariffIfElapsed } from '@/lib/tariffAccount';
+import { AMAZON_BONUS_KIND, TARIFF_PERIOD_KIND } from '@/lib/tariffPeriod';
+import { tariffPlan, tariffsEnabled } from '@/lib/tariffs';
 import { webCorsHeaders, webOptions } from '@/lib/webCors';
 
 export const dynamic = 'force-dynamic';
@@ -45,12 +48,28 @@ export async function GET(req: NextRequest) {
 		return NextResponse.json({ error: 'Account is blocked' }, { status: 403, headers });
 	}
 
-	const [budget, rates, wallet] = await Promise.all([
+	const now = new Date();
+	const [initialBudget, rates, wallet] = await Promise.all([
 		prisma.accountBudget.findUnique({ where: { userId } }), billingRates(), readDeepSeekBonus(userId),
 	]);
+	const rolled = await rollTariffIfElapsed(userId, initialBudget, now);
+	const budget = rolled ? await prisma.accountBudget.findUnique({ where: { userId } }) : initialBudget;
+	const planDef = budget?.planId ? tariffPlan(budget.planId) : null;
+	const planWallets = planDef
+		? await prisma.budgetWallet.findMany({ where: { userId, kind: { in: [TARIFF_PERIOD_KIND, AMAZON_BONUS_KIND] } } })
+		: [];
+	const currentPlan = planDef && budget ? planState(planDef, budget, planWallets, now) : null;
 	// Desktop tokens don't record the sign-in provider. Show it only for an unambiguous linked identity.
 	const authProvider = user.identities.length === 1 ? user.identities[0].provider : null;
-	return NextResponse.json({ user: { ...accountPayload(user), authProvider, budget: budget ? budgetSnapshot(budget, new Date(), wallet) : null, billingRates: rates } }, {
+	return NextResponse.json({ user: {
+		...accountPayload(user),
+		plan: currentPlan?.active ? currentPlan.title : user.plan,
+		tariffPlan: currentPlan,
+		plansOpen: tariffsEnabled(),
+		authProvider,
+		budget: budget ? budgetSnapshot(budget, now, wallet) : null,
+		billingRates: rates,
+	} }, {
 		headers: { 'Cache-Control': 'no-store', ...headers },
 	});
 }

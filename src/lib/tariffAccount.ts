@@ -1,7 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import prisma from '@/lib/prisma';
 import type { PlanId, TariffPlan } from './tariffs';
-import { tariffPlan, YEAR_PERIODS } from './tariffs';
+import { PLAN_MODEL_LABELS, tariffPlan, YEAR_PERIODS } from './tariffs';
 import {
 	AMAZON_BONUS_KIND,
 	AMAZON_BONUS_MODELS,
@@ -94,6 +94,58 @@ export async function grantAmazonBonus(
 		userId, key: `amazon-bonus:${userId}:${expiresAt.toISOString()}`, kind: 'grant', amountMicros: amount,
 		note: 'Бонус Amazon',
 	} });
+}
+
+export type PlanWalletSnapshot = { kind: string; balanceMicros: number; grantedMicros: number; expiresAt: Date };
+
+export type CurrentPlanState = {
+	id: PlanId;
+	title: string;
+	active: boolean;
+	models: string[];
+	paidUntil: string | null;
+	periodEndsAt: string | null;
+	periodLeftMicros: number;
+	periodGrantedMicros: number;
+	amazonLeftMicros: number;
+	amazonGrantedMicros: number;
+};
+
+/** What the buyer needs: which plan, whether it is active, until when it is paid, and what is left in this 30-day period. */
+export function planState(
+	plan: TariffPlan,
+	budget: { paidUntil: Date | null; periodEndsAt: Date | null },
+	wallets: PlanWalletSnapshot[],
+	now = new Date(),
+): CurrentPlanState {
+	const live = (kind: string) => wallets.find(item => item.kind === kind && now < item.expiresAt) ?? null;
+	const period = live(TARIFF_PERIOD_KIND);
+	const amazon = live(AMAZON_BONUS_KIND);
+	return {
+		id: plan.id,
+		title: plan.title,
+		active: Boolean(budget.paidUntil && now < budget.paidUntil),
+		models: plan.models.map(id => PLAN_MODEL_LABELS[id] || id),
+		paidUntil: budget.paidUntil?.toISOString() ?? null,
+		periodEndsAt: budget.periodEndsAt?.toISOString() ?? null,
+		periodLeftMicros: period?.balanceMicros ?? 0,
+		periodGrantedMicros: period?.grantedMicros ?? 0,
+		amazonLeftMicros: amazon?.balanceMicros ?? 0,
+		amazonGrantedMicros: amazon?.grantedMicros ?? 0,
+	};
+}
+
+/** Advances elapsed tariff periods only when the current period end has already passed. */
+export async function rollTariffIfElapsed(
+	userId: string,
+	budget: { planId: string | null; periodEndsAt: Date | null } | null,
+	now = new Date(),
+): Promise<boolean> {
+	if (!budget?.planId || !budget.periodEndsAt || budget.periodEndsAt > now) {
+		return false;
+	}
+	await rollTariffAccount(userId, now);
+	return true;
 }
 
 /** Advances elapsed periods. Safe to call on the next request: one visit catches up a whole year. */
