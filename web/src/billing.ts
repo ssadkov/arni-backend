@@ -15,11 +15,43 @@ export type BillingPayload = {
   plan?: CurrentPlan | null;
 };
 
-export type PlanOffer = { id: string; title: string; monthRub: number; yearRub: number; models: string[]; month: boolean; year: boolean };
-export type CurrentPlan = {
-  id: string; title: string; models: string[]; paidUntil: string | null; periodEndsAt: string | null;
-  periodLeftMicros: number; periodGrantedMicros: number; amazonLeftMicros: number;
+export type PlanOffer = {
+  id: string;
+  title: string;
+  monthRub: number;
+  yearRub: number;
+  models: string[];
+  month: boolean;
+  year: boolean;
+  imageQualities?: string[];
+  amazonBonusRub?: number;
 };
+export type CurrentPlan = {
+  id: string;
+  title: string;
+  active?: boolean;
+  models: string[];
+  paidUntil: string | null;
+  periodEndsAt: string | null;
+  periodLeftMicros: number;
+  periodGrantedMicros: number;
+  amazonLeftMicros: number;
+  amazonGrantedMicros?: number;
+};
+
+export function isPlanActive(plan: CurrentPlan | null | undefined, now = Date.now()): boolean {
+  if (!plan) {
+    return false;
+  }
+  if (typeof plan.active === 'boolean') {
+    return plan.active;
+  }
+  return Boolean(plan.paidUntil && now < Date.parse(plan.paidUntil));
+}
+
+export function canShowTopUp(plansOpen: boolean | undefined, plan: CurrentPlan | null | undefined, now = Date.now()): boolean {
+  return !plansOpen || isPlanActive(plan, now);
+}
 
 export type TariffSortKey = 'name' | 'provider' | 'output' | 'input';
 
@@ -39,7 +71,7 @@ const SECTIONS = [
   ['topup', 'Пополнить'],
   ['payments', 'Пополнения'],
   ['expenses', 'Расходы'],
-  ['tariffs', 'Тарифы'],
+  ['tariffs', 'Цены моделей'],
 ] as const;
 
 export type BillingSection = typeof SECTIONS[number][0];
@@ -105,24 +137,61 @@ function rubles(value: number) {
 /** Tariff tab: what is bought and left now, then the plans on sale with month and year buttons. */
 function planSection(payload: BillingPayload, rate: number | null) {
   const current = payload.plan;
+  const activeCurrent = isPlanActive(current);
   let html = '';
-  if (current) {
-    html += `<div class="plan-current"><p><strong>Тариф «${escapeHtml(current.title)}»</strong>, оплачен до ${escapeHtml(day(current.paidUntil))}.</p>`
-      + `<p>В этом периоде осталось <strong>${rub(current.periodLeftMicros, rate)}</strong> из ${rub(current.periodGrantedMicros, rate)}, период до ${escapeHtml(day(current.periodEndsAt))}. Остаток периода не переносится.</p>`
-      + (current.amazonLeftMicros > 0 ? `<p>Бонус Amazon: ${rub(current.amazonLeftMicros, rate)} на картинки и Claude Sonnet 4.5.</p>` : '')
+  if (current && activeCurrent) {
+    const granted = current.periodGrantedMicros;
+    const pct = granted > 0 ? Math.max(0, Math.min(100, Math.round(current.periodLeftMicros / granted * 100))) : 0;
+    html += `<div class="plan-current"><p><strong>Тариф «${escapeHtml(current.title)}»</strong> · оплачен до ${escapeHtml(day(current.paidUntil))}.</p>`
+      + `<div class="plan-progress" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Остаток периода"><div class="plan-progress-fill" style="width:${pct}%"></div></div>`
+      + `<p>В этом периоде осталось <strong>${rub(current.periodLeftMicros, rate)}</strong> из ${rub(current.periodGrantedMicros, rate)}, до ${escapeHtml(day(current.periodEndsAt))}. Остаток периода не переносится.</p>`
+      + (current.amazonLeftMicros > 0 ? `<p>Бонус Amazon: <strong>${rub(current.amazonLeftMicros, rate)}</strong> на картинки и Claude Sonnet 4.5.</p>` : '')
+      + (payload.budget && payload.budget.balanceMicros > 0 ? `<p>Дополнительный баланс (не сгорает): <strong>${rub(payload.budget.balanceMicros, rate)}</strong>.</p>` : '')
       + `<p class="muted">Модели тарифа: ${escapeHtml(current.models.join(', '))}.</p></div>`;
+  } else if (current) {
+    html += `<div class="plan-current"><p><strong>Тариф «${escapeHtml(current.title)}»</strong> закончился ${escapeHtml(day(current.paidUntil))}. Выберите период ниже, чтобы продлить доступ к моделям тарифа.</p>`
+      + (payload.budget && payload.budget.balanceMicros > 0 ? `<p>Дополнительный баланс (не сгорает): <strong>${rub(payload.budget.balanceMicros, rate)}</strong>.</p>` : '')
+      + '</div>';
   }
   const offers = payload.plans ?? [];
   if (!payload.plansOpen || offers.length === 0) {
     return html || '<p class="muted">Тарифы скоро появятся. Пока можно пополнить баланс.</p>';
   }
   html += '<div class="plan-cards">' + offers.map(offer => {
+    const isCurrent = activeCurrent && current?.id === offer.id;
+    const isSwitch = activeCurrent && current?.id !== offer.id;
+    const features = [
+      `Каждые 30 дней ${rubles(offer.monthRub)} на запросы к моделям тарифа`,
+      `Модели: ${offer.models.join(', ')}`,
+      ...(offer.imageQualities?.length
+        ? [offer.imageQualities.includes('high') ? 'Картинки в высоком и максимальном качестве' : 'Картинки в среднем качестве']
+        : []),
+      ...((offer.amazonBonusRub ?? 0) > 0
+        ? [`Бонус Amazon +${rubles(offer.amazonBonusRub!)} на картинки и Claude Sonnet 4.5`]
+        : []),
+    ].map(item => `<li>${escapeHtml(item)}</li>`).join('');
+    const perMonth = Math.round(offer.yearRub / 12);
+    const monthLabel = isCurrent
+      ? `Продлить на 30 дней · ${rubles(offer.monthRub)}`
+      : isSwitch
+        ? `Перейти · ${rubles(offer.monthRub)} / 30 дн.`
+        : `${rubles(offer.monthRub)} / 30 дн.`;
+    const yearLabel = isCurrent
+      ? `Продлить на год · ${rubles(offer.yearRub)} (≈ ${rubles(perMonth)}/мес)`
+      : isSwitch
+        ? `Перейти на год · ${rubles(offer.yearRub)} (≈ ${rubles(perMonth)}/мес)`
+        : `${rubles(offer.yearRub)} / год (≈ ${rubles(perMonth)}/мес · 2 мес. в подарок)`;
     const buttons = [
-      offer.month ? `<button type="button" class="primary" data-plan-checkout="${escapeHtml(offer.id)}-month">${rubles(offer.monthRub)} в месяц</button>` : '',
-      offer.year ? `<button type="button" data-plan-checkout="${escapeHtml(offer.id)}-year">${rubles(offer.yearRub)} в год</button>` : '',
+      offer.month ? `<button type="button" class="primary" data-plan-checkout="${escapeHtml(offer.id)}-month">${monthLabel}</button>` : '',
+      offer.year ? `<button type="button" data-plan-checkout="${escapeHtml(offer.id)}-year">${yearLabel}</button>` : '',
     ].join('');
-    return `<section class="plan-card"><h3>${escapeHtml(offer.title)}${current?.id === offer.id ? ' · ваш тариф' : ''}</h3>`
-      + `<p class="muted">${escapeHtml(offer.models.join(', '))}</p><div class="plan-buttons">${buttons}</div></section>`;
+    const note = isCurrent
+      ? '<p class="muted plan-note">Продление добавит срок к текущему тарифу, остаток периода сохранится.</p>'
+      : isSwitch && (current?.periodLeftMicros ?? 0) > 0
+        ? '<p class="plan-warning">При смене тарифа неиспользованный остаток текущего периода сгорит, дополнительный баланс сохранится.</p>'
+        : '';
+    return `<section class="plan-card"><div class="plan-card-body"><h3>${escapeHtml(offer.title)}${isCurrent ? ' · ваш тариф' : ''}</h3>`
+      + `<ul class="plan-features">${features}</ul></div><div class="plan-card-foot"><div class="plan-buttons">${buttons}</div>${note}</div></section>`;
   }).join('') + '</div>';
   return html + '<p class="muted">Каждые 30 дней на счёт тарифа приходит сумма месяца. Покупка того же тарифа продлевает оплату, другой тариф открывает новый период.</p>';
 }
@@ -131,21 +200,41 @@ const KIND: Record<string, string> = { grant: 'Бесплатно', payment: 'О
 
 export function renderBilling(payload: BillingPayload, section: BillingSection) {
   const rate = payload.rates.RUB;
+  const activePlan = isPlanActive(payload.plan);
+  const showTopUp = canShowTopUp(payload.plansOpen, payload.plan);
   // The account button opens this tab directly, so it stays visible and explains itself while plans are closed.
   const showPlan = Boolean(payload.plansOpen || payload.plan || section === 'plan');
-  const tabs = SECTIONS.filter(([id]) => id !== 'plan' || showPlan).map(([id, label]) => `<button type="button" data-billing-section="${id}" aria-pressed="${id === section}">${label}</button>`).join('');
+  const tabs = SECTIONS.filter(([id]) => (id !== 'plan' || showPlan) && (id !== 'topup' || showTopUp))
+    .map(([id, label]) => `<button type="button" data-billing-section="${id}" aria-pressed="${id === section}">${label}</button>`).join('');
   const budget = payload.budget;
-  const term = !budget ? '' : new Date(budget.validUntil).getUTCFullYear() >= 2099 ? 'без срока' : `до ${budget.validUntil.slice(0, 10)}`;
-  const summary = budget
-    ? `<p>Остаток <strong>${rub(Math.max(0, budget.balanceMicros), rate)}</strong>, ${term}.${budget.limitsEnabled ? '' : ' Лимиты на 5 часов и неделю сняты.'}${rate ? ` Курс ${rate} ₽ за 1 USD.` : ''}</p>`
-    : '<p>Платного баланса пока нет. Пополнение откроет его без срока.</p>';
+  const rateNote = rate ? ` Курс ${rate} ₽ за 1 USD.` : '';
+  let summary = '';
+  if (section !== 'plan') {
+    if (activePlan && payload.plan) {
+      const extra = budget && budget.balanceMicros > 0 ? ` · доп. баланс ${rub(budget.balanceMicros, rate)}` : '';
+      summary = `<p>Тариф «${escapeHtml(payload.plan.title)}» · в периоде осталось <strong>${rub(payload.plan.periodLeftMicros, rate)}</strong>${extra}.${rateNote}</p>`;
+    } else if (budget) {
+      const term = new Date(budget.validUntil).getUTCFullYear() >= 2099 ? 'без срока' : `до ${budget.validUntil.slice(0, 10)}`;
+      summary = `<p>Остаток <strong>${rub(Math.max(0, budget.balanceMicros), rate)}</strong>, ${term}.${budget.limitsEnabled ? '' : ' Лимиты на 5 часов и неделю сняты.'}${rateNote}</p>`;
+    } else {
+      summary = payload.plansOpen
+        ? '<p>Платного тарифа пока нет. Выберите тариф во вкладке «Тариф».</p>'
+        : '<p>Платного баланса пока нет. Пополнение откроет его без срока.</p>';
+    }
+  }
   let body = summary;
   if (section === 'plan') {
     body += planSection(payload, rate);
   } else if (section === 'topup') {
-    body += payload.checkoutReady
-      ? '<p>Сумму вы вводите на странице оплаты. После оплаты остаток обновится по уведомлению.</p><button id="start-checkout" class="primary" type="button">Перейти к оплате</button>'
-      : '<p>Оплата ещё не настроена.</p>';
+    if (!showTopUp) {
+      body += '<p>Пополнение баланса доступно после подключения тарифа. Сначала выберите тариф — он откроет платные модели и бонус.</p><button type="button" class="primary" data-billing-section="plan">Выбрать тариф</button>';
+    } else if (payload.checkoutReady) {
+      body += activePlan
+        ? '<p>Пополнение добавляет несгораемый дополнительный баланс сверх тарифа (для перерасхода и моделей вне тарифа). Сумму вы вводите на странице оплаты.</p><button id="start-checkout" class="primary" type="button">Перейти к оплате</button>'
+        : '<p>Сумму вы вводите на странице оплаты. После оплаты остаток обновится по уведомлению.</p><button id="start-checkout" class="primary" type="button">Перейти к оплате</button>';
+    } else {
+      body += '<p>Оплата ещё не настроена.</p>';
+    }
   } else if (section === 'payments') {
     body += payload.entries.length === 0 ? '<p class="muted">Пополнений пока нет.</p>' : `<ul class="billing-list">${payload.entries.map(entry => `<li><span>${entry.bonus ? 'Бонус DeepSeek' : KIND[entry.kind] || entry.kind}</span><strong>${entry.rubKopecks != null ? `${(entry.rubKopecks / 100).toLocaleString('ru-RU')} ₽` : rub(entry.amountMicros, rate)}</strong><small>${escapeHtml(when(entry.createdAt))}</small></li>`).join('')}</ul>`;
   } else if (section === 'expenses') {

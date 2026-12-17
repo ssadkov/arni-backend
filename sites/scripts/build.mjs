@@ -138,6 +138,7 @@ function pricingCards(site, locale, t) {
 		const featured = plan.featured ? ' featured' : '';
 		const features = (plan.features[locale] || plan.features.ru).map(item => `<li>${item}</li>`).join('');
 		const buttonClass = plan.featured ? 'button button-primary' : 'button button-quiet';
+		const ctaHref = plan.kind === 'subscription' ? `${site.chatUrl.replace(/\/?$/, '/')}#plan` : site.chatUrl;
 		return `<article class="pricing-card${featured}">
           <div>
             <h3>${pick(plan.name, locale)}</h3>
@@ -145,7 +146,7 @@ function pricingCards(site, locale, t) {
           </div>
           ${planPriceBlock(site, plan, locale, t)}
           <ul class="pricing-features">${features}</ul>
-          <a class="${buttonClass}" href="${site.chatUrl}">${pick(plan.cta, locale)} <span aria-hidden="true">↗</span></a>
+          <a class="${buttonClass}" href="${ctaHref}">${pick(plan.cta, locale)} <span aria-hidden="true">↗</span></a>
         </article>`;
 	}).join('\n        ');
 }
