@@ -3,10 +3,12 @@ import { notFound } from 'next/navigation';
 import prisma from '@/lib/prisma';
 import UserModels from './UserModels';
 import UserBudget, { ReconcileReservation } from './UserBudget';
+import UserPlan from './UserPlan';
 import DeepSeekBonusGrant from '../DeepSeekBonusGrant';
 import { budgetSnapshot } from '@/lib/budget';
 import { deepSeekBonusConfig, DEEPSEEK_BONUS_LEDGER, readDeepSeekBonus } from '@/lib/deepSeekBonus';
 import { AMAZON_BONUS_KIND, TARIFF_PERIOD_KIND } from '@/lib/tariffPeriod';
+import { tariffPlan } from '@/lib/tariffs';
 import { billingRates, formatBillingRub } from '@/lib/billingCurrency';
 
 export const dynamic = 'force-dynamic';
@@ -84,6 +86,8 @@ export default async function UserAccessPage({ params }: { params: Promise<{ id:
 		return a.outputPerMillion - b.outputPerMillion || a.name.localeCompare(b.name);
 	});
 
+	const planTitle = user.budget?.planId ? (tariffPlan(user.budget.planId)?.title ?? user.budget.planId) : null;
+
 	return (
 		<div className="space-y-6">
 			<div>
@@ -92,7 +96,7 @@ export default async function UserAccessPage({ params }: { params: Promise<{ id:
 			</div>
 
 			{periodWallet && <div className="bg-white border rounded-xl p-4">
-				<div className="text-sm text-gray-500">Тариф {user.budget?.planId} · ползунок периода</div>
+				<div className="text-sm text-gray-500">Тариф «{planTitle}» · ползунок периода</div>
 				<div className="text-2xl font-mono">{Math.round(100 * periodWallet.balanceMicros / periodWallet.grantedMicros)}%</div>
 				<div className="text-sm">До {periodWallet.expiresAt.toLocaleString('ru-RU', { timeZone: 'Asia/Qyzylorda' })}{user.budget?.paidUntil ? ` · оплачен до ${user.budget.paidUntil.toLocaleDateString('ru-RU')}` : ''}</div>
 			</div>}
@@ -108,6 +112,7 @@ export default async function UserAccessPage({ params }: { params: Promise<{ id:
 					return <div key={String(label)} className="bg-white border rounded-xl p-4"><div className="text-sm text-gray-500">{String(label)}</div><div className="font-mono">{money(window.usedMicros)} / {money(window.limitMicros)}</div><div className="text-sm">Запросы: {window.requests} / {window.requestLimit}</div><div className="text-xs text-gray-500">{window.resetsAt ? `Сброс ${new Date(window.resetsAt).toLocaleString('ru-RU', { timeZone: 'Asia/Qyzylorda' })}` : 'Начнётся с первого запроса'}</div></div>;
 				})}
 			</div>}
+			<UserPlan userId={user.id} currentPlanId={user.budget?.planId ?? null} limitsEnabled={user.budget?.limitsEnabled ?? true} />
 			<UserBudget key={rates.RUB ?? 'USD'} userId={user.id} rubRate={rates.RUB} budget={user.budget ? { enabled: user.budget.enabled, limitsEnabled: user.budget.limitsEnabled, fiveHourLimitMicros: user.budget.fiveHourLimitMicros, weeklyLimitMicros: user.budget.weeklyLimitMicros, fiveHourRequestLimit: user.budget.fiveHourRequestLimit, weeklyRequestLimit: user.budget.weeklyRequestLimit } : null} />
 			{bonus || (campaign && campaign.expiresAt > new Date() && budget?.enabled && !budget.expired && !user.isBanned) ? <div className="bg-white border rounded-xl p-4 space-y-2">
 				<h3 className="font-semibold">Бонус DeepSeek</h3>

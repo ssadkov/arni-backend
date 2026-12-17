@@ -1,10 +1,10 @@
 import type { Prisma } from '@prisma/client';
 import prisma from '@/lib/prisma';
+import { readAmazonBonusModelIds } from './amazonBonusModels';
 import type { PlanId, TariffPlan } from './tariffs';
 import { PLAN_MODEL_LABELS, tariffPlan, YEAR_PERIODS } from './tariffs';
 import {
 	AMAZON_BONUS_KIND,
-	AMAZON_BONUS_MODELS,
 	amazonBonusEnabled,
 	amazonBonusMicros,
 	purchaseEffect,
@@ -78,15 +78,16 @@ export async function grantAmazonBonus(
 	if (!amazonBonusEnabled()) { return; }
 	const amount = amazonBonusMicros(monthMicros, monthKopecks);
 	if (amount <= 0) { return; }
+	const bonusModels = [...await readAmazonBonusModelIds()];
 	const limits = { fiveHourLimitMicros: amount, weeklyLimitMicros: amount };
 	await tx.budgetWallet.upsert({
 		where: { userId_kind: { userId, kind: AMAZON_BONUS_KIND } },
 		create: {
-			userId, kind: AMAZON_BONUS_KIND, models: [...AMAZON_BONUS_MODELS],
+			userId, kind: AMAZON_BONUS_KIND, models: bonusModels,
 			grantedMicros: amount, balanceMicros: amount, expiresAt, ...limits,
 		},
 		update: {
-			models: [...AMAZON_BONUS_MODELS], grantedMicros: amount, balanceMicros: amount, expiresAt, ...limits,
+			models: bonusModels, grantedMicros: amount, balanceMicros: amount, expiresAt, ...limits,
 			fiveHourStartedAt: null, weeklyStartedAt: null, fiveHourUsedMicros: 0, weeklyUsedMicros: 0,
 		},
 	});
@@ -94,6 +95,26 @@ export async function grantAmazonBonus(
 		userId, key: `amazon-bonus:${userId}:${expiresAt.toISOString()}`, kind: 'grant', amountMicros: amount,
 		note: 'Бонус Amazon',
 	} });
+}
+
+export async function clearTariffPlan(
+	tx: Prisma.TransactionClient,
+	userId: string,
+	note: string,
+	key: string,
+	now = new Date(),
+) {
+	await tx.budgetWallet.updateMany({
+		where: { userId, kind: { in: [TARIFF_PERIOD_KIND, AMAZON_BONUS_KIND] } },
+		data: { balanceMicros: 0 },
+	});
+	await tx.accountBudget.update({
+		where: { userId },
+		data: { planId: null, paidUntil: now, periodEndsAt: now, periodInvoiceId: null },
+	});
+	await tx.budgetEntry.create({
+		data: { userId, key, kind: 'adjustment', amountMicros: 0, note },
+	});
 }
 
 export type PlanWalletSnapshot = { kind: string; balanceMicros: number; grantedMicros: number; expiresAt: Date };
@@ -109,6 +130,7 @@ export type CurrentPlanState = {
 	periodGrantedMicros: number;
 	amazonLeftMicros: number;
 	amazonGrantedMicros: number;
+	amazonModels?: string[];
 };
 
 /** What the buyer needs: which plan, whether it is active, until when it is paid, and what is left in this 30-day period. */
@@ -117,6 +139,7 @@ export function planState(
 	budget: { paidUntil: Date | null; periodEndsAt: Date | null },
 	wallets: PlanWalletSnapshot[],
 	now = new Date(),
+	amazonModels?: string[],
 ): CurrentPlanState {
 	const live = (kind: string) => wallets.find(item => item.kind === kind && now < item.expiresAt) ?? null;
 	const period = live(TARIFF_PERIOD_KIND);
@@ -132,6 +155,7 @@ export function planState(
 		periodGrantedMicros: period?.grantedMicros ?? 0,
 		amazonLeftMicros: amazon?.balanceMicros ?? 0,
 		amazonGrantedMicros: amazon?.grantedMicros ?? 0,
+		...(amazonModels?.length ? { amazonModels } : {}),
 	};
 }
 

@@ -4,6 +4,7 @@ import prisma from '@/lib/prisma';
 import { accountPayload } from '@/lib/freeSteps';
 import { budgetSnapshot } from '@/lib/budget';
 import { readDeepSeekBonus } from '@/lib/deepSeekBonus';
+import { readAmazonBonusModelLabels } from '@/lib/amazonBonusModels';
 import { billingRates } from '@/lib/billingCurrency';
 import { planState, rollTariffIfElapsed } from '@/lib/tariffAccount';
 import { AMAZON_BONUS_KIND, TARIFF_PERIOD_KIND } from '@/lib/tariffPeriod';
@@ -58,7 +59,9 @@ export async function GET(req: NextRequest) {
 	const planWallets = planDef
 		? await prisma.budgetWallet.findMany({ where: { userId, kind: { in: [TARIFF_PERIOD_KIND, AMAZON_BONUS_KIND] } } })
 		: [];
-	const currentPlan = planDef && budget ? planState(planDef, budget, planWallets, now) : null;
+	const amazonActive = planWallets.some(item => item.kind === AMAZON_BONUS_KIND && item.balanceMicros > 0 && now < item.expiresAt);
+	const amazonModels = amazonActive ? await readAmazonBonusModelLabels(userId) : undefined;
+	const currentPlan = planDef && budget ? planState(planDef, budget, planWallets, now, amazonModels) : null;
 	// Desktop tokens don't record the sign-in provider. Show it only for an unambiguous linked identity.
 	const authProvider = user.identities.length === 1 ? user.identities[0].provider : null;
 	return NextResponse.json({ user: {

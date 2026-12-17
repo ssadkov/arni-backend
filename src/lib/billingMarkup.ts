@@ -1,5 +1,7 @@
 import { isFreeRouterId } from './llm/freeModels.js';
 
+const AMAZON_BONUS_KEY_PREFIX = 'amazon-bonus:';
+
 /** 100 means the user is charged twice the provider price. */
 export const DEFAULT_MARKUP_PERCENT = 100;
 export const MARKUP_PROVIDERS = ['bedrock', 'openrouter', 'image'] as const;
@@ -29,7 +31,10 @@ export function percentFromTable(table: Map<string, number>, input: { source: st
 export async function markupTable(): Promise<Map<string, number>> {
 	try {
 		const { default: prisma } = await import('@/lib/prisma');
-		const rows = await prisma.billingMarkup.findMany({ select: { id: true, percent: true } });
+		const rows = await prisma.billingMarkup.findMany({
+			where: { NOT: { id: { startsWith: AMAZON_BONUS_KEY_PREFIX } } },
+			select: { id: true, percent: true },
+		});
 		return new Map(rows.map(row => [row.id, row.percent]));
 	} catch (error) {
 		console.error('Markup table is unavailable:', error instanceof Error ? error.name : 'unknown');

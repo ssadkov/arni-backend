@@ -33,8 +33,8 @@ import {
 import { fitImagePng, isPng } from './imagePng';
 import { client } from './llm/bedrock';
 import { recordModelRequest } from './modelRequests';
+import { readAmazonBonusModelIds } from './amazonBonusModels';
 import { requestClient } from './requestClient';
-import { AMAZON_BONUS_MODELS } from './tariffPeriod';
 import { LAUNCH_MARKUP_PERCENT, tariffPlan, type ImageQuality, type TariffPlan } from './tariffs';
 
 export {
@@ -217,9 +217,10 @@ export async function generateImage(userId: string, requestKey: string, body: un
 		}, chatId, reportedClient);
 	}
 	const card = imageModelCard(input.model);
+	const amazonBonusIds = await readAmazonBonusModelIds();
 	const funding = imageFunding({
 		model: card.id,
-		amazonModel: (AMAZON_BONUS_MODELS as readonly string[]).includes(card.id),
+		amazonModel: amazonBonusIds.has(card.id),
 		freeCoreModel: card.id === IMAGE_MODEL,
 		paidAccess: access.paid,
 		hasPlan: !!access.plan,

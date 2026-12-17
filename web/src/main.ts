@@ -48,7 +48,7 @@ type Model = {
   arni_default?: boolean;
   arni_free?: boolean;
   arni_provider?: string;
-  arni_bonus?: { balanceMicros: number; expiresAt: string };
+  arni_bonus?: { balanceMicros: number; grantedMicros?: number; expiresAt: string; kind?: 'amazon' | 'deepseek' };
   architecture?: { input_modalities?: string[] };
 };
 type ImageGenModel = {
@@ -402,21 +402,31 @@ function limitsHtml() {
   }
   const formatDate = (iso: string | null) => iso ? new Date(iso).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Qyzylorda' }) : '—';
   const remainingPct = (used: number, limit: number) => limit > 0 ? Math.max(0, Math.min(100, Math.round((limit - used) / limit * 100))) : 0;
-  const windowLine = (title: string, window: BudgetWindow) => planActive
-    ? `<div><dt>${title}</dt><dd>осталось ${remainingPct(window.usedMicros, window.limitMicros)}%</dd></div>`
-    : `<div><dt>${title}</dt><dd>${money(window.usedMicros)} / ${money(window.limitMicros)} · ${window.requests}/${window.requestLimit}</dd></div>`;
+  const barHtml = (pct: number) => {
+    const cls = pct <= 0 ? ' is-exhausted' : pct <= 20 ? ' is-warning' : '';
+    return `<div class="plan-progress limits-bar"><div class="plan-progress-fill${cls}" style="width:${pct}%"></div></div>`;
+  };
+  const windowLine = (title: string, window: BudgetWindow) => {
+    if (!planActive) {
+      return `<div><dt>${title}</dt><dd>${money(window.usedMicros)} / ${money(window.limitMicros)} · ${window.requests}/${window.requestLimit}</dd></div>`;
+    }
+    const pct = remainingPct(window.usedMicros, window.limitMicros);
+    return `<div><dt>${title}</dt><dd>осталось ${pct}%${barHtml(pct)}</dd></div>`;
+  };
   const state = budget && !budget.enabled ? '<p class="error">Доступ приостановлен.</p>'
     : budget && budget.expired ? '<p class="error">Срок основного доступа истёк.</p>' : '';
   const term = !budget ? '' : new Date(budget.validUntil).getUTCFullYear() >= 2099 ? 'без срока' : `до ${escapeHtml(budget.validUntil.slice(0, 10))}`;
+  const planPct = planActive && plan ? planRemainingPercent(plan) : 0;
+  const amazonPct = planActive && plan && (plan.amazonGrantedMicros ?? 0) > 0
+    ? Math.max(0, Math.min(100, Math.round(plan.amazonLeftMicros / plan.amazonGrantedMicros! * 100)))
+    : null;
   const amazonText = planActive && plan && plan.amazonLeftMicros > 0
-    ? ((plan.amazonGrantedMicros ?? 0) > 0
-      ? `осталось ${Math.max(0, Math.min(100, Math.round(plan.amazonLeftMicros / plan.amazonGrantedMicros! * 100)))}%`
-      : money(plan.amazonLeftMicros))
+    ? (amazonPct !== null ? `осталось ${amazonPct}%${barHtml(amazonPct)}` : money(plan.amazonLeftMicros))
     : '';
   return `<div><strong>${escapeHtml(account.email)}</strong>${state}<dl>
     ${plan ? `<div><dt>Тариф</dt><dd>${planActive ? `«${escapeHtml(plan.title)}» до ${escapeHtml(formatDate(plan.paidUntil))}` : `«${escapeHtml(plan.title)}» закончился ${escapeHtml(formatDate(plan.paidUntil))}`}</dd></div>` : ''}
-    ${planActive && plan ? `<div><dt>Лимит на 30 дней</dt><dd>осталось ${planRemainingPercent(plan)}% · до ${escapeHtml(formatDate(plan.periodEndsAt))}</dd></div>` : ''}
-    ${amazonText ? `<div><dt>Бонус Amazon</dt><dd>${amazonText}</dd></div>` : ''}
+    ${planActive && plan ? `<div><dt>Лимит на 30 дней</dt><dd>осталось ${planPct}% · до ${escapeHtml(formatDate(plan.periodEndsAt))}${barHtml(planPct)}</dd></div>` : ''}
+    ${amazonText ? `<div><dt>Бонус Amazon (бесплатно)</dt><dd>${amazonText}</dd></div>` : ''}
     ${budget && (!plan || budget.balanceMicros > 0) ? `<div><dt>${plan ? 'Доп. баланс' : 'Бюджет'}</dt><dd>${money(Math.max(0, budget.balanceMicros))} ${term}</dd></div>` : ''}
     ${budget?.bonus ? `<div><dt>Бонус DeepSeek</dt><dd>${escapeHtml(bonusSummary())}</dd></div>` : ''}
     ${budget?.bonus && activeBonus(budget.bonus) && budget.enabled
@@ -462,6 +472,19 @@ function accountSummary() {
   return freeSteps ? `Бесплатные шаги · ${freeSteps.remaining} из ${freeSteps.limit}` : '';
 }
 
+function accountBonusLine() {
+  const plan = account?.tariffPlan;
+  if (isPlanActive(plan) && plan && plan.amazonLeftMicros > 0) {
+    if ((plan.amazonGrantedMicros ?? 0) > 0) {
+      const pct = Math.max(0, Math.min(100, Math.round(plan.amazonLeftMicros / plan.amazonGrantedMicros! * 100)));
+      return `Бонус Amazon · осталось ${pct}%`;
+    }
+    return `Бонус Amazon · ${money(plan.amazonLeftMicros)}`;
+  }
+  const text = bonusSummary();
+  return text ? `Бонус DeepSeek · ${text}` : '';
+}
+
 function setChatsOpen(open: boolean) {
   const sidebar = document.querySelector('#sidebar');
   const trigger = document.querySelector<HTMLButtonElement>('#show-chats');
@@ -501,7 +524,7 @@ function renderApp() {
           <span class="account-details">
             <span class="account-name">${escapeHtml(account?.email || 'Аккаунт')}</span>
             <span class="account-summary" id="account-summary">${escapeHtml(accountSummary())}</span>
-            <span class="account-summary account-bonus" id="account-bonus">${account?.budget?.bonus ? escapeHtml(`Бонус DeepSeek · ${bonusSummary()}`) : ''}</span>
+            <span class="account-summary account-bonus" id="account-bonus">${escapeHtml(accountBonusLine())}</span>
           </span>${icon('chevron')}
         </button>
       </aside>
@@ -710,8 +733,7 @@ function paintLimits() {
   }
   const bonus = document.querySelector('#account-bonus');
   if (bonus) {
-    const text = bonusSummary();
-    bonus.textContent = text ? `Бонус DeepSeek · ${text}` : '';
+    bonus.textContent = accountBonusLine();
   }
   const topup = document.querySelector<HTMLButtonElement>('#show-topup');
   if (topup) {
@@ -785,16 +807,18 @@ function paintModels() {
     list.innerHTML = `<p class="model-state muted" role="status">${models.length ? 'Модели не найдены. Измените поиск или фильтр.' : 'Для вашего аккаунта пока нет доступных моделей.'}</p>`;
     return;
   }
+  const hasActivePlan = isPlanActive(account?.tariffPlan);
   const groups = [
+    { title: 'Бонус Amazon (бесплатно)', models: matching.filter(model => model.arni_bonus?.kind === 'amazon') },
     { title: 'Бесплатные', models: matching.filter(model => model.arni_free === true) },
-    { title: 'Модели по бюджету', models: matching.filter(model => model.arni_free !== true) },
+    { title: hasActivePlan ? 'Модели тарифа' : 'Модели по бюджету', models: matching.filter(model => model.arni_free !== true && model.arni_bonus?.kind !== 'amazon') },
   ];
   const bonus = account?.budget?.bonus;
   const showBonus = account?.budget?.enabled && bonus && activeBonus(bonus);
   list.innerHTML = groups.filter(group => group.models.length).map(group => `<section class="model-group">
     <h3>${group.title}</h3>
     ${group.models.map(model => `<button type="button" class="model-option" data-model="${escapeHtml(model.id)}" aria-pressed="${model.id === current}">
-      <span><strong>${escapeHtml(modelName(model))}</strong><small>${escapeHtml(model.arni_provider === 'bedrock' ? 'Amazon Bedrock' : model.arni_provider === 'openrouter' ? 'OpenRouter' : model.id)}${supportsImage(model) ? ' · Изображения' : ''}${showBonus && bonus.models.includes(model.id) ? ' · Бонус' : ''}</small></span>
+      <span><strong>${escapeHtml(modelName(model))}</strong><small>${escapeHtml(model.arni_provider === 'bedrock' ? 'Amazon Bedrock' : model.arni_provider === 'openrouter' ? 'OpenRouter' : model.id)}${supportsImage(model) ? ' · Изображения' : ''}${model.arni_bonus?.kind === 'amazon' ? ' · Бонус Amazon' : showBonus && bonus.models.includes(model.id) ? ' · Бонус' : ''}</small></span>
       ${model.id === current ? icon('check') : ''}
     </button>`).join('')}
   </section>`).join('');

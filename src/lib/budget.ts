@@ -4,6 +4,7 @@ import { costMicros, usageCostMicros, currentWindow, staleReservationCutoff, FIV
 import { isFreeRouterId } from './llm/freeModels.js';
 import { applyMarkup } from './billingMarkup';
 import { bonusSnapshot, bonusWindows, deepSeekBonusEnabled, DEEPSEEK_BONUS_KIND, DEEPSEEK_BONUS_LEDGER } from './deepSeekBonus';
+import { readAmazonBonusModelIds } from './amazonBonusModels';
 import { PAID_DEEPSEEK_MODEL } from './llm/trialModel';
 import { rollTariffAccount } from './tariffAccount';
 import { AMAZON_BONUS_KIND, TARIFF_PERIOD_KIND } from './tariffPeriod';
@@ -68,14 +69,26 @@ export async function reserveBudget(userId: string, model: string, source: strin
 		}
 		const deepSeek = deepSeekBonusEnabled() && source === 'openrouter' && model === PAID_DEEPSEEK_MODEL && metadata.operation !== 'image';
 		const amazon = imageFunding !== 'period' && imageFunding !== 'balance';
-		const walletCandidate = deepSeek
-			? await tx.budgetWallet.findUnique({ where: { userId_kind: { userId, kind: DEEPSEEK_BONUS_KIND } }, select: { id: true } })
-			: amazon
-				? await tx.budgetWallet.findUnique({ where: { userId_kind: { userId, kind: AMAZON_BONUS_KIND } }, select: { id: true, models: true, expiresAt: true } })
-					.then(row => row && now < row.expiresAt && row.models.includes(model) ? { id: row.id } : null)
-				: null;
+		let amazonEligible = false;
+		let walletCandidate: { id: string } | null = null;
+		if (deepSeek) {
+			walletCandidate = await tx.budgetWallet.findUnique({ where: { userId_kind: { userId, kind: DEEPSEEK_BONUS_KIND } }, select: { id: true } });
+		} else if (amazon && source === 'bedrock') {
+			const row = await tx.budgetWallet.findUnique({
+				where: { userId_kind: { userId, kind: AMAZON_BONUS_KIND } },
+				select: { id: true, balanceMicros: true, expiresAt: true },
+			});
+			if (row && row.balanceMicros > 0 && now < row.expiresAt) {
+				const bonusIds = await readAmazonBonusModelIds();
+				if (bonusIds.has(model)) {
+					amazonEligible = true;
+					walletCandidate = { id: row.id };
+				}
+			}
+		}
 		const wallet = walletCandidate ? await lockWallet(tx, walletCandidate.id) : null;
-		const windows = wallet && now < wallet.expiresAt && wallet.models.includes(model) ? bonusWindows(wallet, now) : null;
+		const walletCoversModel = wallet ? (wallet.kind === AMAZON_BONUS_KIND ? amazonEligible : wallet.models.includes(model)) : false;
+		const windows = wallet && now < wallet.expiresAt && walletCoversModel ? bonusWindows(wallet, now) : null;
 		const walletMicros = wallet && windows
 			? Math.min(reservedMicros, wallet.balanceMicros, windows.fiveHour.remainingMicros, windows.weekly.remainingMicros) : 0;
 		if (imageFunding === 'bonus' && walletMicros < reservedMicros) {
@@ -91,7 +104,9 @@ export async function reserveBudget(userId: string, model: string, source: strin
 		const periodMicros = periodLive ? Math.min(reservedMicros - walletMicros, periodLive.balanceMicros) : 0;
 		const fromBalance = reservedMicros - walletMicros - periodMicros;
 		if (plan && metadata.operation !== 'image' && !topupOnly && !planAllowsModel(plan, model) && fromBalance > 0) {
-			throw new BudgetError('model_not_in_plan', 'Эта модель не входит в тариф. Смените тариф или выберите модель из списка.', 403);
+			throw source === 'bedrock'
+				? new BudgetError('amazon_bonus_empty', 'Бонус Amazon закончился. Выберите модель вашего тарифа.', 403)
+				: new BudgetError('model_not_in_plan', 'Эта модель не входит в тариф. Смените тариф или выберите модель из списка.', 403);
 		}
 		const usesBalance = fromBalance > 0 || (walletMicros === 0 && periodMicros === 0);
 		if (usesBalance && now >= budget.validUntil) {

@@ -1,9 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { AMAZON_IMAGE_BONUS_MODELS, readAmazonBonusModelIds } from '@/lib/amazonBonusModels';
+import { IMAGE_MODELS } from '@/lib/imageModels';
 import prisma from '@/lib/prisma';
 import { billingRates, formatBillingRub } from '@/lib/billingCurrency';
 import type { CatalogRow } from '@/lib/llm/bedrockAccess';
-import { ImportCatalog, ModelToggle } from './ModelControls';
+import { AmazonBonusToggle, ImportCatalog, ModelToggle } from './ModelControls';
 
 /** Models shipped in data/bedrock-models.json that the database has not imported yet. */
 async function catalogMissingFromDatabase(known: Set<string>): Promise<CatalogRow[]> {
@@ -42,8 +44,11 @@ export default async function ModelsPage() {
 	} catch {
 		dbError = true;
 	}
-	const missing = dbError ? [] : await catalogMissingFromDatabase(new Set(models.map(model => model.id)));
-	const rates = await ratesPromise;
+	const [missing, rates, bonusIds] = await Promise.all([
+		dbError ? Promise.resolve([]) : catalogMissingFromDatabase(new Set(models.map(model => model.id))),
+		ratesPromise,
+		dbError ? Promise.resolve(new Set<string>()) : readAmazonBonusModelIds(),
+	]);
 	const money = (usd: number | null) => formatBillingRub(usd === null ? null : usd * 1_000_000, rates.RUB);
 
 	return (
@@ -86,6 +91,7 @@ export default async function ModelsPage() {
 							<th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Вход / 1 млн</th>
 							<th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">Выход / 1 млн</th>
 							<th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Для всех</th>
+							<th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Бонус Amazon</th>
 						</tr>
 					</thead>
 					<tbody className="divide-y divide-gray-200">
@@ -101,10 +107,31 @@ export default async function ModelsPage() {
 								<td className="px-4 py-3">
 									<ModelToggle id={model.id} enabled={model.enabled} />
 								</td>
+								<td className="px-4 py-3">
+									<AmazonBonusToggle id={model.id} enabled={bonusIds.has(model.id)} />
+								</td>
 							</tr>
 						))}
 					</tbody>
 				</table>
+			</div>
+
+			<div className="bg-white rounded-xl shadow-sm border border-gray-100 p-5 space-y-3">
+				<div>
+					<h3 className="text-base font-semibold text-gray-800">Картинки Stability в бонусе Amazon</h3>
+					<p className="text-sm text-gray-500">Владельцы тарифов тратят на них сначала бонус Amazon, а не основной лимит.</p>
+				</div>
+				<div className="divide-y divide-gray-100">
+					{IMAGE_MODELS.filter(model => (AMAZON_IMAGE_BONUS_MODELS as readonly string[]).includes(model.id)).map(model => (
+						<div key={model.id} className="py-2 flex items-center justify-between gap-4">
+							<div>
+								<div className="text-sm font-medium text-gray-900">{model.modelName} ({model.name})</div>
+								<div className="text-xs text-gray-500 font-mono">{model.id}</div>
+							</div>
+							<AmazonBonusToggle id={model.id} enabled={bonusIds.has(model.id)} />
+						</div>
+					))}
+				</div>
 			</div>
 		</div>
 	);
