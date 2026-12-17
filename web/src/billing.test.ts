@@ -87,12 +87,19 @@ test('renderBilling renames Тарифы to Цены моделей and hides to
   assert.doesNotMatch(topupHtml, /id="start-checkout"/);
 });
 
-test('renderBilling shows progress bar, period left percentage, Amazon bonus percentage, and no rubles for period remaining', () => {
-  const html = renderBilling(basePayload({ plan: activePlan() }), 'plan');
+test('renderBilling shows separate quota cards for main plan and Amazon bonus, dynamic models, and updated copy', () => {
+  const html = renderBilling(basePayload({
+    plan: activePlan({ amazonModels: ['GLM 5', 'Claude Haiku 4.5', 'картинки Stability'] }),
+  }), 'plan');
+  assert.equal((html.match(/class="plan-quota-card/g) || []).length, 2);
+  assert.match(html, /class="plan-quota-card is-bonus"/);
+  assert.match(html, /Бонус Amazon \(бесплатно\)/);
+  assert.match(html, /Модели бонуса: GLM 5, Claude Haiku 4\.5, картинки Stability\./);
+  assert.match(html, /на модели AWS Bedrock и картинки/);
   assert.match(html, /role="progressbar"/);
   assert.match(html, /aria-valuenow="50"/);
   assert.match(html, /В этом периоде осталось <strong>50%<\/strong>/);
-  assert.match(html, /Бонус Amazon: осталось <strong>50%<\/strong>/);
+  assert.match(html, /Осталось <strong>50%<\/strong>/);
   assert.doesNotMatch(html, /В этом периоде осталось <strong>[^<]*₽/);
   assert.doesNotMatch(html, /Остаток <strong>0/);
   assert.match(html, /data-billing-section="topup"/);

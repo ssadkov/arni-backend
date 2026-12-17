@@ -10,9 +10,10 @@ import { billingRates } from '@/lib/billingCurrency';
 import { markedPerMillion, markupTable, percentFromTable } from '@/lib/billingMarkup';
 import { geminiPickerAllowed, geminiPickerCatalog } from '@/lib/llm/gemini';
 import { paidDeepSeekRow, TRIAL_MAX_OUTPUT_TOKENS, trialAllowed, trialCatalogRow } from '@/lib/llm/trialModel';
+import { readAmazonBonusModelIds } from '@/lib/amazonBonusModels';
 import { readDeepSeekBonus } from '@/lib/deepSeekBonus';
 import { planAllowsModel, planMarkupPercent, planRouterModels, tariffPlan, type TariffPlan } from '@/lib/tariffs';
-import { AMAZON_BONUS_MODELS } from '@/lib/tariffPeriod';
+import { AMAZON_BONUS_KIND } from '@/lib/tariffPeriod';
 import { PAID_DEEPSEEK_MODEL } from '@/lib/llm/trialModel';
 import { defaultFreeModelId, isRecommendedModel, pickBedrockModels, pickFreeModels } from '@/lib/modelPicker';
 
@@ -31,7 +32,8 @@ export async function GET(req: NextRequest) {
 		let bedrock: Record<string, unknown>[] = [];
 		let gemini: Record<string, unknown>[] = [];
 		let trial = false;
-		let bonus: { balanceMicros: number; expiresAt: string } | null = null;
+		let bonus: { balanceMicros: number; expiresAt: string; kind?: 'deepseek' | 'amazon' } | null = null;
+		let amazonBonus: { balanceMicros: number; grantedMicros: number; expiresAt: string; kind: 'amazon' } | null = null;
 		let plan: TariffPlan | null = null;
 		let markups = new Map<string, number>();
 		const auth = req.headers.get('authorization');
@@ -48,9 +50,24 @@ export async function GET(req: NextRequest) {
 			trial = trialAllowed(user.email);
 			markups = managed || trial ? await markupTable() : markups;
 			if (managed) {
-				const wallet = user.budget?.enabled ? await readDeepSeekBonus(userId) : null;
-				if (wallet && wallet.balanceMicros > 0 && new Date() < wallet.expiresAt) {
-					bonus = { balanceMicros: wallet.balanceMicros, expiresAt: wallet.expiresAt.toISOString() };
+				const now = new Date();
+				const [wallet, amazonWallet] = await Promise.all([
+					user.budget?.enabled ? readDeepSeekBonus(userId) : Promise.resolve(null),
+					user.budget?.enabled ? prisma.budgetWallet.findUnique({ where: { userId_kind: { userId, kind: AMAZON_BONUS_KIND } } }) : Promise.resolve(null),
+				]);
+				if (wallet && wallet.balanceMicros > 0 && now < wallet.expiresAt) {
+					bonus = { balanceMicros: wallet.balanceMicros, expiresAt: wallet.expiresAt.toISOString(), kind: 'deepseek' };
+				}
+				const amazonBonusIds = amazonWallet && amazonWallet.balanceMicros > 0 && now < amazonWallet.expiresAt
+					? await readAmazonBonusModelIds()
+					: null;
+				if (amazonWallet && amazonBonusIds) {
+					amazonBonus = {
+						balanceMicros: amazonWallet.balanceMicros,
+						grantedMicros: amazonWallet.grantedMicros,
+						expiresAt: amazonWallet.expiresAt.toISOString(),
+						kind: 'amazon',
+					};
 				}
 				const allowed = await modelsAllowedForUser(userId);
 				const selected = await modelIdForUser(userId, user.bedrockModelId);
@@ -58,17 +75,20 @@ export async function GET(req: NextRequest) {
 				// Paid models are Bedrock only (AWS credits); a short curated list keeps the picker readable.
 				bedrock = pickBedrockModels(priced, selected).map(model => {
 					const percent = percentFromTable(markups, { source: 'bedrock', model: model.id });
+					const isAmazonBonus = Boolean(amazonBonus && amazonBonusIds?.has(model.id));
 					return {
-					// Never the default: a paid model is used only when the user picks it.
-					id: model.id, name: model.name, arni_default: false, arni_recommended: isRecommendedModel(model.id),
-					arni_provider: 'bedrock', supported_parameters: ['tools'], ...managedModelMetadata(model.id),
-					pricing: { prompt: String(markedPerMillion(model.inputPerMillion!, percent) / 1_000_000), completion: String(markedPerMillion(model.outputPerMillion!, percent) / 1_000_000) },
-				}; });
-				// A plan holder sees what the plan pays for; other Bedrock models stay only while the Amazon bonus covers them.
+						// Never the default: a paid model is used only when the user picks it.
+						id: model.id, name: model.name, arni_default: false, arni_recommended: isRecommendedModel(model.id),
+						arni_provider: 'bedrock', supported_parameters: ['tools'], ...managedModelMetadata(model.id),
+						...(isAmazonBonus ? { arni_bonus: amazonBonus } : {}),
+						pricing: { prompt: String(markedPerMillion(model.inputPerMillion!, percent) / 1_000_000), completion: String(markedPerMillion(model.outputPerMillion!, percent) / 1_000_000) },
+					};
+				});
+				// A plan holder sees what the plan pays for; other Bedrock models stay while the Amazon bonus covers them.
 				plan = user.budget?.planId ? tariffPlan(user.budget.planId) : null;
 				const planned = plan;
 				if (planned) {
-					bedrock = bedrock.filter(row => planAllowsModel(planned, String(row.id)) || (AMAZON_BONUS_MODELS as readonly string[]).includes(String(row.id)));
+					bedrock = bedrock.filter(row => planAllowsModel(planned, String(row.id)) || Boolean(amazonBonusIds?.has(String(row.id))));
 				}
 			}
 		}

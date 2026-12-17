@@ -744,7 +744,6 @@ async function main() {
 	});
 
 	await check('a plan holder sees and can use the plan models; others still get paid OpenRouter refused', async () => {
-		const { AMAZON_BONUS_MODELS } = require('../src/lib/tariffPeriod.ts');
 		const buyer = await prisma.user.findUniqueOrThrow({ where: { email: 'plan-buyer@billing-test.invalid' } });
 		const outsider = await prisma.user.create({ data: { email: 'plan-outsider@billing-test.invalid',
 			budget: { create: { balanceMicros: 5_000_000, validUntil: new Date(Date.now() + 86_400_000) } } } });
@@ -753,14 +752,14 @@ async function main() {
 			{ headers: { Authorization: `Bearer ${await encryptJWT({ userId })}` } }))).json()).data;
 		const paidIds = rows => rows.filter(item => !item.arni_free).map(item => item.id);
 		const [mine, theirs] = await Promise.all([catalog(buyer.id), catalog(outsider.id)]);
-		const bedrockRows = mine.filter(item => item.arni_provider === 'bedrock').map(item => item.id);
+		const bedrockMiniMax = mine.find(item => item.id === 'minimax.minimax-m2.5');
 		assert.deepEqual({
 			plan: ['openai/gpt-6-luna', 'anthropic/claude-haiku-5.5', 'anthropic/claude-sonnet-5.5'].map(id => paidIds(mine).includes(id)),
 			outsider: ['openai/gpt-6-luna', 'anthropic/claude-haiku-5.5'].map(id => paidIds(theirs).includes(id)),
-			bedrockOutsidePlan: bedrockRows.filter(id => !AMAZON_BONUS_MODELS.includes(id)),
+			minimaxBonus: bedrockMiniMax?.arni_bonus?.kind ?? null,
 			outsiderStillSeesBedrock: theirs.some(item => item.id === 'minimax.minimax-m2.5'),
 			lunaMarkedUp: Number(mine.find(item => item.id === 'openai/gpt-6-luna').pricing.prompt) >= 0.000001,
-		}, { plan: [true, true, false], outsider: [false, false], bedrockOutsidePlan: [], outsiderStillSeesBedrock: true, lunaMarkedUp: true });
+		}, { plan: [true, true, false], outsider: [false, false], minimaxBonus: 'amazon', outsiderStillSeesBedrock: true, lunaMarkedUp: true });
 
 		const originalLoad = Module._load;
 		const sent = [];

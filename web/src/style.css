@@ -348,7 +348,10 @@ dialog h2 { font-size: 1.125rem; }
 .plan-card h3 { margin: 0; font-size: 1rem; }
 .plan-card p, .plan-current p { margin: 0; }
 .plan-features { margin: 0; padding-left: 1.125rem; display: grid; gap: 0.3rem; font-size: 0.875rem; color: var(--muted); }
-.plan-current { display: grid; gap: 0.4rem; }
+.plan-current { display: grid; gap: 0.625rem; }
+.plan-quota-card { display: grid; gap: 0.4rem; padding: 0.75rem 0.875rem; border: 1px solid var(--line); border-radius: 0.875rem; }
+.plan-quota-card.is-bonus { background: var(--surface); border-color: var(--link); }
+.limits-bar { margin-top: 0.25rem; }
 .plan-progress { height: 0.5rem; border-radius: 999px; background: var(--surface); overflow: hidden; }
 .plan-progress-fill { height: 100%; background: var(--action); border-radius: 999px; }
 .plan-progress-fill.is-warning { background: #c58b1a; }

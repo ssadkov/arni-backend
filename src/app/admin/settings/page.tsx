@@ -1,4 +1,5 @@
 import prisma from '@/lib/prisma';
+import { AMAZON_BONUS_KEY_PREFIX } from '@/lib/amazonBonusModels';
 import MarkupForm from './MarkupForm';
 
 export const dynamic = 'force-dynamic';
@@ -7,7 +8,11 @@ export default async function SettingsPage() {
 	let rows: { id: string; percent: number }[] = [];
 	let dbError = false;
 	try {
-		rows = await prisma.billingMarkup.findMany({ orderBy: { id: 'asc' }, select: { id: true, percent: true } });
+		rows = await prisma.billingMarkup.findMany({
+			where: { NOT: { id: { startsWith: AMAZON_BONUS_KEY_PREFIX } } },
+			orderBy: { id: 'asc' },
+			select: { id: true, percent: true },
+		});
 	} catch {
 		dbError = true;
 	}

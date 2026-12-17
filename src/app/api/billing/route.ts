@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server';
 import prisma from '@/lib/prisma';
 import { BudgetError, budgetSnapshot } from '@/lib/budget';
 import { DEEPSEEK_BONUS_LEDGER, readDeepSeekBonus } from '@/lib/deepSeekBonus';
+import { readAmazonBonusModelLabels } from '@/lib/amazonBonusModels';
 import { billingRates, formatBillingRub } from '@/lib/billingCurrency';
 import { checkoutConfigured } from '@/lib/billingPayment';
 import { applyMarkup, markedPerMillion, markupTable, percentFromTable } from '@/lib/billingMarkup';
@@ -86,6 +87,8 @@ export async function GET(req: NextRequest) {
 			prisma.budgetWallet.findMany({ where: { userId: user.id, kind: { in: [TARIFF_PERIOD_KIND, AMAZON_BONUS_KIND] } } }),
 		]);
 		const plan = budget?.planId ? tariffPlan(budget.planId) : null;
+		const amazonActive = planWallets.some(item => item.kind === AMAZON_BONUS_KIND && item.balanceMicros > 0 && now < item.expiresAt);
+		const amazonModels = plan && amazonActive ? await readAmazonBonusModelLabels(user.id) : undefined;
 		const tokenPrice = (perMillion: number, percent: number) => {
 			const amount = Math.round(markedPerMillion(perMillion, percent) * 1_000_000);
 			return { text: formatBillingRub(amount, rates.RUB), amount };
@@ -121,7 +124,7 @@ export async function GET(req: NextRequest) {
 				amazonBonusRub: amazonBonusEnabled() ? Math.round(amazonBonusMicros(item.monthKopecks / 100, item.monthKopecks)) : 0,
 				month: Boolean(planProductId(item.id, 'month')), year: Boolean(planProductId(item.id, 'year')),
 			})) : [],
-			plan: plan && budget ? planState(plan, budget, planWallets, now) : null,
+			plan: plan && budget ? planState(plan, budget, planWallets, now, amazonModels) : null,
 		});
 	} catch (error) {
 		const known = error instanceof BudgetError;

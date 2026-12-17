@@ -37,6 +37,7 @@ export type CurrentPlan = {
   periodGrantedMicros: number;
   amazonLeftMicros: number;
   amazonGrantedMicros?: number;
+  amazonModels?: string[];
 };
 
 export function isPlanActive(plan: CurrentPlan | null | undefined, now = Date.now()): boolean {
@@ -150,22 +151,28 @@ function planSection(payload: BillingPayload, rate: number | null) {
   if (current && activeCurrent) {
     const pct = planRemainingPercent(current);
     const barClass = pct <= 0 ? ' is-exhausted' : pct <= 20 ? ' is-warning' : '';
-    const amazonBlock = current.amazonLeftMicros > 0
+    const amazonModelsText = current.amazonModels?.length ? current.amazonModels.join(', ') : 'модели AWS Bedrock и картинки';
+    const amazonCard = current.amazonLeftMicros > 0
       ? (current.amazonGrantedMicros ?? 0) > 0
         ? (() => {
             const amazonPct = remainingPercent(current.amazonLeftMicros, current.amazonGrantedMicros!);
             const amazonBarClass = amazonPct <= 0 ? ' is-exhausted' : amazonPct <= 20 ? ' is-warning' : '';
-            return `<p>Бонус Amazon: осталось <strong>${amazonPct}%</strong> на картинки и Claude Sonnet 4.5.</p>`
-              + `<div class="plan-progress" role="progressbar" aria-valuenow="${amazonPct}" aria-valuemin="0" aria-valuemax="100" aria-label="Бонус Amazon"><div class="plan-progress-fill${amazonBarClass}" style="width:${amazonPct}%"></div></div>`;
+            return `<div class="plan-quota-card is-bonus"><p><strong>Бонус Amazon (бесплатно)</strong> · не тратит основной тариф</p>`
+              + `<div class="plan-progress" role="progressbar" aria-valuenow="${amazonPct}" aria-valuemin="0" aria-valuemax="100" aria-label="Бонус Amazon"><div class="plan-progress-fill${amazonBarClass}" style="width:${amazonPct}%"></div></div>`
+              + `<p>Осталось <strong>${amazonPct}%</strong>, до ${escapeHtml(day(current.periodEndsAt))}.</p>`
+              + `<p class="muted">Модели бонуса: ${escapeHtml(amazonModelsText)}.</p></div>`;
           })()
-        : `<p>Бонус Amazon: <strong>${rub(current.amazonLeftMicros, rate)}</strong> на картинки и Claude Sonnet 4.5.</p>`
+        : `<div class="plan-quota-card is-bonus"><p><strong>Бонус Amazon (бесплатно)</strong> · <strong>${rub(current.amazonLeftMicros, rate)}</strong></p>`
+          + `<p class="muted">Модели бонуса: ${escapeHtml(amazonModelsText)}.</p></div>`
       : '';
-    html += `<div class="plan-current"><p><strong>Тариф «${escapeHtml(current.title)}»</strong> · оплачен до ${escapeHtml(day(current.paidUntil))}.</p>`
+    html += `<div class="plan-current">`
+      + `<div class="plan-quota-card"><p><strong>Тариф «${escapeHtml(current.title)}»</strong> · оплачен до ${escapeHtml(day(current.paidUntil))}.</p>`
       + `<div class="plan-progress" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Остаток периода"><div class="plan-progress-fill${barClass}" style="width:${pct}%"></div></div>`
       + `<p>В этом периоде осталось <strong>${pct}%</strong>, до ${escapeHtml(day(current.periodEndsAt))}. Остаток периода не переносится.</p>`
-      + amazonBlock
+      + `<p class="muted">Модели тарифа: ${escapeHtml(current.models.join(', '))}.</p></div>`
+      + amazonCard
       + (payload.budget && payload.budget.balanceMicros > 0 ? `<p>Дополнительный баланс (не сгорает): <strong>${rub(payload.budget.balanceMicros, rate)}</strong>.</p>` : '')
-      + `<p class="muted">Модели тарифа: ${escapeHtml(current.models.join(', '))}.</p></div>`;
+      + `</div>`;
   } else if (current) {
     html += `<div class="plan-current"><p><strong>Тариф «${escapeHtml(current.title)}»</strong> закончился ${escapeHtml(day(current.paidUntil))}. Выберите период ниже, чтобы продлить доступ к моделям тарифа.</p>`
       + (payload.budget && payload.budget.balanceMicros > 0 ? `<p>Дополнительный баланс (не сгорает): <strong>${rub(payload.budget.balanceMicros, rate)}</strong>.</p>` : '')
@@ -185,7 +192,7 @@ function planSection(payload: BillingPayload, rate: number | null) {
         ? [offer.imageQualities.includes('high') ? 'Картинки в высоком и максимальном качестве' : 'Картинки в среднем качестве']
         : []),
       ...((offer.amazonBonusRub ?? 0) > 0
-        ? [`Бонус Amazon +${rubles(offer.amazonBonusRub!)} на картинки и Claude Sonnet 4.5`]
+        ? [`Бонус Amazon +${rubles(offer.amazonBonusRub!)} на модели AWS Bedrock и картинки`]
         : []),
     ].map(item => `<li>${escapeHtml(item)}</li>`).join('');
     const perMonth = Math.round(offer.yearRub / 12);

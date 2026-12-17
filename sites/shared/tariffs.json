@@ -62,19 +62,19 @@
         "ru": [
           "DeepSeek V4.1 Flash, GPT-6 Luna и Claude Haiku 5.5",
           "Каждые 30 дней 990 ₽ на запросы к моделям тарифа",
-          "Бонус Amazon 495 ₽ на картинки и Claude Sonnet 4.5",
+          "Бонус Amazon 495 ₽ на модели AWS Bedrock и картинки",
           "Оплата в кабинете после регистрации"
         ],
         "kk": [
           "DeepSeek V4.1 Flash, GPT-6 Luna және Claude Haiku 5.5",
           "Әр 30 күн сайын тариф модельдеріне 990 ₽",
-          "Суреттер мен Claude Sonnet 4.5 үшін Amazon бонусы 495 ₽",
+          "AWS Bedrock модельдері мен суреттерге Amazon бонусы 495 ₽",
           "Тіркелгеннен кейін кабинетте төлеу"
         ],
         "en": [
           "DeepSeek V4.1 Flash, GPT-6 Luna and Claude Haiku 5.5",
           "990 ₽ for model requests every 30 days",
-          "495 ₽ Amazon bonus for images and Claude Sonnet 4.5",
+          "495 ₽ Amazon bonus for AWS Bedrock models and images",
           "Pay in the account after sign-up"
         ]
       },
@@ -105,19 +105,19 @@
           "Всё из «Старта», плюс Claude Sonnet 5.5 и Kimi K2.5",
           "Каждые 30 дней 2 990 ₽ на запросы к моделям тарифа",
           "Картинки в высоком и максимальном качестве",
-          "Бонус Amazon 1 495 ₽ на картинки и Claude Sonnet 4.5"
+          "Бонус Amazon 1 495 ₽ на модели AWS Bedrock и картинки"
         ],
         "kk": [
           "«Старттағы» барлығы, қосымша Claude Sonnet 5.5 және Kimi K2.5",
           "Әр 30 күн сайын тариф модельдеріне 2 990 ₽",
           "Жоғары және ең жоғары сападағы суреттер",
-          "Суреттер мен Claude Sonnet 4.5 үшін Amazon бонусы 1 495 ₽"
+          "AWS Bedrock модельдері мен суреттерге Amazon бонусы 1 495 ₽"
         ],
         "en": [
           "Everything in Start, plus Claude Sonnet 5.5 and Kimi K2.5",
           "2,990 ₽ for model requests every 30 days",
           "High and maximum quality images",
-          "1,495 ₽ Amazon bonus for images and Claude Sonnet 4.5"
+          "1,495 ₽ Amazon bonus for AWS Bedrock models and images"
         ]
       },
       "cta": {
