@@ -1,5 +1,5 @@
 import './style.css';
-import { billingSection, canShowTopUp, isPlanActive, renderBilling, toggleTariffSort, type BillingPayload, type BillingSection, type CurrentPlan, type TariffSortKey } from './billing';
+import { billingSection, canShowTopUp, isPlanActive, planRemainingPercent, renderBilling, toggleTariffSort, type BillingPayload, type BillingSection, type CurrentPlan, type TariffSortKey } from './billing';
 import { captureDesktopRequest, pendingDesktopRequest, startDesktopApproval } from './desktopAuth';
 import { renderMarkdown } from './markdown';
 
@@ -401,14 +401,22 @@ function limitsHtml() {
     return `<div><strong>${escapeHtml(account.email)}</strong><dl><div><dt>Бесплатные шаги</dt><dd>${account.freeSteps.remaining} из ${account.freeSteps.limit}</dd></div></dl></div>`;
   }
   const formatDate = (iso: string | null) => iso ? new Date(iso).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Qyzylorda' }) : '—';
-  const windowLine = (title: string, window: BudgetWindow) => `<div><dt>${title}</dt><dd>${money(window.usedMicros)} / ${money(window.limitMicros)}${planActive ? '' : ` · ${window.requests}/${window.requestLimit}`}</dd></div>`;
+  const remainingPct = (used: number, limit: number) => limit > 0 ? Math.max(0, Math.min(100, Math.round((limit - used) / limit * 100))) : 0;
+  const windowLine = (title: string, window: BudgetWindow) => planActive
+    ? `<div><dt>${title}</dt><dd>осталось ${remainingPct(window.usedMicros, window.limitMicros)}%</dd></div>`
+    : `<div><dt>${title}</dt><dd>${money(window.usedMicros)} / ${money(window.limitMicros)} · ${window.requests}/${window.requestLimit}</dd></div>`;
   const state = budget && !budget.enabled ? '<p class="error">Доступ приостановлен.</p>'
     : budget && budget.expired ? '<p class="error">Срок основного доступа истёк.</p>' : '';
   const term = !budget ? '' : new Date(budget.validUntil).getUTCFullYear() >= 2099 ? 'без срока' : `до ${escapeHtml(budget.validUntil.slice(0, 10))}`;
+  const amazonText = planActive && plan && plan.amazonLeftMicros > 0
+    ? ((plan.amazonGrantedMicros ?? 0) > 0
+      ? `осталось ${Math.max(0, Math.min(100, Math.round(plan.amazonLeftMicros / plan.amazonGrantedMicros! * 100)))}%`
+      : money(plan.amazonLeftMicros))
+    : '';
   return `<div><strong>${escapeHtml(account.email)}</strong>${state}<dl>
     ${plan ? `<div><dt>Тариф</dt><dd>${planActive ? `«${escapeHtml(plan.title)}» до ${escapeHtml(formatDate(plan.paidUntil))}` : `«${escapeHtml(plan.title)}» закончился ${escapeHtml(formatDate(plan.paidUntil))}`}</dd></div>` : ''}
-    ${planActive && plan ? `<div><dt>Период</dt><dd>${money(plan.periodLeftMicros)} из ${money(plan.periodGrantedMicros)} · до ${escapeHtml(formatDate(plan.periodEndsAt))}</dd></div>` : ''}
-    ${planActive && plan && plan.amazonLeftMicros > 0 ? `<div><dt>Бонус Amazon</dt><dd>${money(plan.amazonLeftMicros)}</dd></div>` : ''}
+    ${planActive && plan ? `<div><dt>Лимит на 30 дней</dt><dd>осталось ${planRemainingPercent(plan)}% · до ${escapeHtml(formatDate(plan.periodEndsAt))}</dd></div>` : ''}
+    ${amazonText ? `<div><dt>Бонус Amazon</dt><dd>${amazonText}</dd></div>` : ''}
     ${budget && (!plan || budget.balanceMicros > 0) ? `<div><dt>${plan ? 'Доп. баланс' : 'Бюджет'}</dt><dd>${money(Math.max(0, budget.balanceMicros))} ${term}</dd></div>` : ''}
     ${budget?.bonus ? `<div><dt>Бонус DeepSeek</dt><dd>${escapeHtml(bonusSummary())}</dd></div>` : ''}
     ${budget?.bonus && activeBonus(budget.bonus) && budget.enabled
@@ -443,7 +451,7 @@ function accountSummary() {
   }
   const { budget, freeSteps, tariffPlan } = account;
   if (isPlanActive(tariffPlan) && tariffPlan) {
-    return `Тариф «${tariffPlan.title}» · ${money(tariffPlan.periodLeftMicros)}`;
+    return `Тариф «${tariffPlan.title}» · осталось ${planRemainingPercent(tariffPlan)}%`;
   }
   if (tariffPlan) {
     return `Тариф «${tariffPlan.title}» истёк`;

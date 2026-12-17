@@ -53,6 +53,14 @@ export function canShowTopUp(plansOpen: boolean | undefined, plan: CurrentPlan |
   return !plansOpen || isPlanActive(plan, now);
 }
 
+function remainingPercent(left: number, granted: number): number {
+  return granted > 0 ? Math.max(0, Math.min(100, Math.round(left / granted * 100))) : 0;
+}
+
+export function planRemainingPercent(plan: CurrentPlan): number {
+  return remainingPercent(plan.periodLeftMicros, plan.periodGrantedMicros);
+}
+
 export type TariffSortKey = 'name' | 'provider' | 'output' | 'input';
 
 const tariffSort: { key: TariffSortKey; dir: 'asc' | 'desc' } = { key: 'name', dir: 'asc' };
@@ -140,12 +148,22 @@ function planSection(payload: BillingPayload, rate: number | null) {
   const activeCurrent = isPlanActive(current);
   let html = '';
   if (current && activeCurrent) {
-    const granted = current.periodGrantedMicros;
-    const pct = granted > 0 ? Math.max(0, Math.min(100, Math.round(current.periodLeftMicros / granted * 100))) : 0;
+    const pct = planRemainingPercent(current);
+    const barClass = pct <= 0 ? ' is-exhausted' : pct <= 20 ? ' is-warning' : '';
+    const amazonBlock = current.amazonLeftMicros > 0
+      ? (current.amazonGrantedMicros ?? 0) > 0
+        ? (() => {
+            const amazonPct = remainingPercent(current.amazonLeftMicros, current.amazonGrantedMicros!);
+            const amazonBarClass = amazonPct <= 0 ? ' is-exhausted' : amazonPct <= 20 ? ' is-warning' : '';
+            return `<p>Бонус Amazon: осталось <strong>${amazonPct}%</strong> на картинки и Claude Sonnet 4.5.</p>`
+              + `<div class="plan-progress" role="progressbar" aria-valuenow="${amazonPct}" aria-valuemin="0" aria-valuemax="100" aria-label="Бонус Amazon"><div class="plan-progress-fill${amazonBarClass}" style="width:${amazonPct}%"></div></div>`;
+          })()
+        : `<p>Бонус Amazon: <strong>${rub(current.amazonLeftMicros, rate)}</strong> на картинки и Claude Sonnet 4.5.</p>`
+      : '';
     html += `<div class="plan-current"><p><strong>Тариф «${escapeHtml(current.title)}»</strong> · оплачен до ${escapeHtml(day(current.paidUntil))}.</p>`
-      + `<div class="plan-progress" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Остаток периода"><div class="plan-progress-fill" style="width:${pct}%"></div></div>`
-      + `<p>В этом периоде осталось <strong>${rub(current.periodLeftMicros, rate)}</strong> из ${rub(current.periodGrantedMicros, rate)}, до ${escapeHtml(day(current.periodEndsAt))}. Остаток периода не переносится.</p>`
-      + (current.amazonLeftMicros > 0 ? `<p>Бонус Amazon: <strong>${rub(current.amazonLeftMicros, rate)}</strong> на картинки и Claude Sonnet 4.5.</p>` : '')
+      + `<div class="plan-progress" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Остаток периода"><div class="plan-progress-fill${barClass}" style="width:${pct}%"></div></div>`
+      + `<p>В этом периоде осталось <strong>${pct}%</strong>, до ${escapeHtml(day(current.periodEndsAt))}. Остаток периода не переносится.</p>`
+      + amazonBlock
       + (payload.budget && payload.budget.balanceMicros > 0 ? `<p>Дополнительный баланс (не сгорает): <strong>${rub(payload.budget.balanceMicros, rate)}</strong>.</p>` : '')
       + `<p class="muted">Модели тарифа: ${escapeHtml(current.models.join(', '))}.</p></div>`;
   } else if (current) {
@@ -212,7 +230,7 @@ export function renderBilling(payload: BillingPayload, section: BillingSection) 
   if (section !== 'plan') {
     if (activePlan && payload.plan) {
       const extra = budget && budget.balanceMicros > 0 ? ` · доп. баланс ${rub(budget.balanceMicros, rate)}` : '';
-      summary = `<p>Тариф «${escapeHtml(payload.plan.title)}» · в периоде осталось <strong>${rub(payload.plan.periodLeftMicros, rate)}</strong>${extra}.${rateNote}</p>`;
+      summary = `<p>Тариф «${escapeHtml(payload.plan.title)}» · в периоде осталось <strong>${planRemainingPercent(payload.plan)}%</strong>${extra}.${rateNote}</p>`;
     } else if (budget) {
       const term = new Date(budget.validUntil).getUTCFullYear() >= 2099 ? 'без срока' : `до ${budget.validUntil.slice(0, 10)}`;
       summary = `<p>Остаток <strong>${rub(Math.max(0, budget.balanceMicros), rate)}</strong>, ${term}.${budget.limitsEnabled ? '' : ' Лимиты на 5 часов и неделю сняты.'}${rateNote}</p>`;
