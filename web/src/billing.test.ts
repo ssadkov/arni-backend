@@ -87,14 +87,18 @@ test('renderBilling renames Тарифы to Цены моделей and hides to
   assert.doesNotMatch(topupHtml, /id="start-checkout"/);
 });
 
-test('renderBilling shows progress bar, period left, Amazon bonus, and no Остаток 0 ₽ for active plan', () => {
+test('renderBilling shows progress bar, period left percentage, Amazon bonus percentage, and no rubles for period remaining', () => {
   const html = renderBilling(basePayload({ plan: activePlan() }), 'plan');
   assert.match(html, /role="progressbar"/);
   assert.match(html, /aria-valuenow="50"/);
-  assert.match(html, /В этом периоде осталось/);
-  assert.match(html, /Бонус Amazon/);
+  assert.match(html, /В этом периоде осталось <strong>50%<\/strong>/);
+  assert.match(html, /Бонус Amazon: осталось <strong>50%<\/strong>/);
+  assert.doesNotMatch(html, /В этом периоде осталось <strong>[^<]*₽/);
   assert.doesNotMatch(html, /Остаток <strong>0/);
   assert.match(html, /data-billing-section="topup"/);
+
+  const expensesHtml = renderBilling(basePayload({ plan: activePlan() }), 'expenses');
+  assert.match(expensesHtml, /в периоде осталось <strong>50%<\/strong>/);
 });
 
 test('renderBilling distinguishes renew vs switch cards and shows burn warning when period credit remains', () => {
