@@ -4,11 +4,13 @@ import prisma from '@/lib/prisma';
 import UserModels from './UserModels';
 import UserBudget, { ReconcileReservation } from './UserBudget';
 import UserPlan from './UserPlan';
+import UserPrize from './UserPrize';
 import DeepSeekBonusGrant from '../DeepSeekBonusGrant';
 import { budgetSnapshot } from '@/lib/budget';
 import { deepSeekBonusConfig, DEEPSEEK_BONUS_LEDGER, readDeepSeekBonus } from '@/lib/deepSeekBonus';
 import { AMAZON_BONUS_KIND, TARIFF_PERIOD_KIND } from '@/lib/tariffPeriod';
 import { tariffPlan } from '@/lib/tariffs';
+import { CONTEST_PRIZE_DEFAULT_DAYS, CONTEST_PRIZE_KIND } from '@/lib/contestPrizeLogic';
 import { billingRates, formatBillingRub } from '@/lib/billingCurrency';
 
 export const dynamic = 'force-dynamic';
@@ -26,7 +28,7 @@ async function readUserCard(id: string) {
 		if (!user) {
 			return null;
 		}
-		const [models, spent, apiUsage, rates, wallet, periodWallet, amazonWallet] = await Promise.all([
+		const [models, spent, apiUsage, rates, wallet, periodWallet, amazonWallet, prizeWallet] = await Promise.all([
 			prisma.bedrockModel.findMany(),
 			prisma.usageLog.aggregate({
 				where: { userId: id, NOT: { model: { endsWith: ':free' } }, OR: [{ accounting: null }, { accounting: 'legacy' }] },
@@ -37,12 +39,13 @@ async function readUserCard(id: string) {
 			user.budget ? readDeepSeekBonus(id) : null,
 			user.budget ? prisma.budgetWallet.findUnique({ where: { userId_kind: { userId: id, kind: TARIFF_PERIOD_KIND } } }) : null,
 			user.budget ? prisma.budgetWallet.findUnique({ where: { userId_kind: { userId: id, kind: AMAZON_BONUS_KIND } } }) : null,
+			user.budget ? prisma.budgetWallet.findUnique({ where: { userId_kind: { userId: id, kind: CONTEST_PRIZE_KIND } } }) : null,
 		]);
 		const bonusSpends = wallet ? await prisma.usageLog.findMany({
 			where: { userId: id, walletMicros: { gt: 0 }, createdAt: { gte: wallet.createdAt } },
 			orderBy: { createdAt: 'desc' }, take: 20, select: { id: true, createdAt: true, walletMicros: true },
 		}) : [];
-		return { user, models, spent, apiUsage, rates, wallet, periodWallet, amazonWallet, bonusSpends };
+		return { user, models, spent, apiUsage, rates, wallet, periodWallet, amazonWallet, prizeWallet, bonusSpends };
 	} catch {
 		return 'error' as const;
 	}
@@ -64,7 +67,7 @@ export default async function UserAccessPage({ params }: { params: Promise<{ id:
 	if (!card) {
 		notFound();
 	}
-	const { user, models, spent, apiUsage, rates, wallet, periodWallet, amazonWallet, bonusSpends } = card;
+	const { user, models, spent, apiUsage, rates, wallet, periodWallet, amazonWallet, prizeWallet, bonusSpends } = card;
 
 	const spentTokens = (spent._sum.promptTokens || 0) + (spent._sum.completionTokens || 0);
 	const grants = new Map(user.modelAccess.map((grant) => [grant.modelId, grant.enabled]));
@@ -105,6 +108,11 @@ export default async function UserAccessPage({ params }: { params: Promise<{ id:
 				<div className="text-2xl font-mono">{money(amazonWallet.balanceMicros)}</div>
 				<div className="text-sm">из {money(amazonWallet.grantedMicros)} · {amazonWallet.expiresAt <= new Date() ? 'сгорел' : `до ${amazonWallet.expiresAt.toLocaleString('ru-RU', { timeZone: 'Asia/Qyzylorda' })}`}</div>
 			</div>}
+			{prizeWallet && <div className="bg-white border rounded-xl p-4">
+				<div className="text-sm text-gray-500">Приз конкурса</div>
+				<div className="text-2xl font-mono">${(prizeWallet.balanceMicros / 1_000_000).toFixed(2)}</div>
+				<div className="text-sm">из ${(prizeWallet.grantedMicros / 1_000_000).toFixed(2)} · {prizeWallet.expiresAt <= new Date() ? 'сгорел' : `до ${prizeWallet.expiresAt.toLocaleString('ru-RU', { timeZone: 'Asia/Qyzylorda' })}`}</div>
+			</div>}
 			{budget && <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
 				<div className="bg-white border rounded-xl p-4"><div className="text-sm text-gray-500">Остаток API</div><div className="text-2xl font-mono">{money(budget.balanceMicros)}</div><div className="text-sm">{!budget.enabled ? 'Приостановлен' : budget.expired ? 'Срок истёк' : new Date(budget.validUntil).getUTCFullYear() >= 2099 ? 'Без срока' : `До ${new Date(budget.validUntil).toLocaleString('ru-RU', { timeZone: 'Asia/Qyzylorda' })}`}{budget.limitsEnabled === false ? ' · лимиты сняты' : ''}</div></div>
 				{[ ['5 часов', budget.fiveHour], ['Неделя', budget.weekly] ] .map(([label, value]) => {
@@ -112,6 +120,7 @@ export default async function UserAccessPage({ params }: { params: Promise<{ id:
 					return <div key={String(label)} className="bg-white border rounded-xl p-4"><div className="text-sm text-gray-500">{String(label)}</div><div className="font-mono">{money(window.usedMicros)} / {money(window.limitMicros)}</div><div className="text-sm">Запросы: {window.requests} / {window.requestLimit}</div><div className="text-xs text-gray-500">{window.resetsAt ? `Сброс ${new Date(window.resetsAt).toLocaleString('ru-RU', { timeZone: 'Asia/Qyzylorda' })}` : 'Начнётся с первого запроса'}</div></div>;
 				})}
 			</div>}
+			<UserPrize userId={user.id} defaultDays={CONTEST_PRIZE_DEFAULT_DAYS} />
 			<UserPlan userId={user.id} currentPlanId={user.budget?.planId ?? null} limitsEnabled={user.budget?.limitsEnabled ?? true} />
 			<UserBudget key={rates.RUB ?? 'USD'} userId={user.id} rubRate={rates.RUB} budget={user.budget ? { enabled: user.budget.enabled, limitsEnabled: user.budget.limitsEnabled, fiveHourLimitMicros: user.budget.fiveHourLimitMicros, weeklyLimitMicros: user.budget.weeklyLimitMicros, fiveHourRequestLimit: user.budget.fiveHourRequestLimit, weeklyRequestLimit: user.budget.weeklyRequestLimit } : null} />
 			{bonus || (campaign && campaign.expiresAt > new Date() && budget?.enabled && !budget.expired && !user.isBanned) ? <div className="bg-white border rounded-xl p-4 space-y-2">

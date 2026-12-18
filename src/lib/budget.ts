@@ -8,6 +8,7 @@ import { readAmazonBonusModelIds } from './amazonBonusModels';
 import { PAID_DEEPSEEK_MODEL } from './llm/trialModel';
 import { rollTariffAccount } from './tariffAccount';
 import { AMAZON_BONUS_KIND, TARIFF_PERIOD_KIND } from './tariffPeriod';
+import { CONTEST_PRIZE_KIND, pickBonusWallet, walletLedger } from './contestPrizeLogic';
 import { planAllowsModel, tariffPlan, TOPUP_ONLY_MODELS } from './tariffs';
 
 export class BudgetError extends Error {
@@ -70,24 +71,32 @@ export async function reserveBudget(userId: string, model: string, source: strin
 		const deepSeek = deepSeekBonusEnabled() && source === 'openrouter' && model === PAID_DEEPSEEK_MODEL && metadata.operation !== 'image';
 		const amazon = imageFunding !== 'period' && imageFunding !== 'balance';
 		let amazonEligible = false;
-		let walletCandidate: { id: string } | null = null;
+		let wallet: BudgetWallet | null = null;
 		if (deepSeek) {
-			walletCandidate = await tx.budgetWallet.findUnique({ where: { userId_kind: { userId, kind: DEEPSEEK_BONUS_KIND } }, select: { id: true } });
+			const row = await tx.budgetWallet.findUnique({ where: { userId_kind: { userId, kind: DEEPSEEK_BONUS_KIND } }, select: { id: true } });
+			wallet = row ? await lockWallet(tx, row.id) : null;
 		} else if (amazon && source === 'bedrock') {
-			const row = await tx.budgetWallet.findUnique({
-				where: { userId_kind: { userId, kind: AMAZON_BONUS_KIND } },
+			// The contest prize and the plan's Amazon bonus cover the same models; one of them pays this step.
+			const rows = await tx.budgetWallet.findMany({
+				where: { userId, kind: { in: [CONTEST_PRIZE_KIND, AMAZON_BONUS_KIND] } },
 				select: { id: true, balanceMicros: true, expiresAt: true },
+				orderBy: { id: 'asc' },
 			});
-			if (row && row.balanceMicros > 0 && now < row.expiresAt) {
-				const bonusIds = await readAmazonBonusModelIds();
-				if (bonusIds.has(model)) {
-					amazonEligible = true;
-					walletCandidate = { id: row.id };
-				}
+			const live = rows.filter(row => row.balanceMicros > 0 && now < row.expiresAt);
+			if (live.length && (await readAmazonBonusModelIds()).has(model)) {
+				amazonEligible = true;
+				const locked: BudgetWallet[] = [];
+				for (const row of live) { locked.push(await lockWallet(tx, row.id)); }
+				const choice = pickBonusWallet(locked.map(item => {
+					const itemWindows = bonusWindows(item, now);
+					return { id: item.id, kind: item.kind,
+						availableMicros: Math.min(item.balanceMicros, itemWindows.fiveHour.remainingMicros, itemWindows.weekly.remainingMicros) };
+				}), reservedMicros);
+				wallet = choice ? locked.find(item => item.id === choice.id) ?? null : null;
 			}
 		}
-		const wallet = walletCandidate ? await lockWallet(tx, walletCandidate.id) : null;
-		const walletCoversModel = wallet ? (wallet.kind === AMAZON_BONUS_KIND ? amazonEligible : wallet.models.includes(model)) : false;
+		const amazonFunded = wallet != null && (wallet.kind === AMAZON_BONUS_KIND || wallet.kind === CONTEST_PRIZE_KIND);
+		const walletCoversModel = wallet ? (amazonFunded ? amazonEligible : wallet.models.includes(model)) : false;
 		const windows = wallet && now < wallet.expiresAt && walletCoversModel ? bonusWindows(wallet, now) : null;
 		const walletMicros = wallet && windows
 			? Math.min(reservedMicros, wallet.balanceMicros, windows.fiveHour.remainingMicros, windows.weekly.remainingMicros) : 0;
@@ -155,7 +164,7 @@ export async function reserveBudget(userId: string, model: string, source: strin
 				weeklyUsedMicros: windows.weekly.usedMicros + walletMicros,
 			} });
 			await tx.budgetEntry.create({ data: { userId, key: `reserve:${reservation.id}:wallet`, kind: 'reserve',
-				amountMicros: -walletMicros, note: `${DEEPSEEK_BONUS_LEDGER}: ${model}` } });
+				amountMicros: -walletMicros, note: `${walletLedger(wallet.kind, DEEPSEEK_BONUS_LEDGER)}: ${model}` } });
 		}
 		if (periodMicros > 0 && periodLive) {
 			await tx.budgetWallet.update({ where: { id: periodLive.id }, data: { balanceMicros: { decrement: periodMicros } } });
@@ -226,7 +235,7 @@ export async function settleBudget(id: string, usage: ReportedUsage | null, reje
 				...(wallet.weeklyStartedAt?.getTime() === reservation.walletWeeklyStartedAt?.getTime() ? { weeklyUsedMicros: { decrement: walletRefund } } : {}),
 			} });
 			await tx.budgetEntry.create({ data: { userId: budget.userId, key: `settle:${id}:wallet`, kind: 'refund',
-				amountMicros: walletRefund, note: `${DEEPSEEK_BONUS_LEDGER}: ${status}: ${reservation.model}` } });
+				amountMicros: walletRefund, note: `${walletLedger(wallet.kind, DEEPSEEK_BONUS_LEDGER)}: ${status}: ${reservation.model}` } });
 		}
 		if (periodWallet && periodRefund > 0 && new Date() < periodWallet.expiresAt) {
 			await tx.budgetWallet.update({ where: { id: periodWallet.id }, data: { balanceMicros: { increment: periodRefund } } });

@@ -838,6 +838,62 @@ async function main() {
 		});
 		for (const key of ['BILLING_CHECKOUT_BASE_URL', 'BILLING_CHECKOUT_EMAIL_SECRET', 'BILLING_PRODUCT_ENTRY_MONTH']) { delete process.env[key]; }
 	});
+	await check('a contest prize pays bonus models first, outlives plan changes and creates a budget when missing', async () => {
+		const { POST: grantPrize } = require('../src/app/api/admin/users/[id]/prize/route.ts');
+		const { applyTariffPurchase, clearTariffPlan } = require('../src/lib/tariffAccount.ts');
+		const { tariffPlan } = require('../src/lib/tariffs.ts');
+		const auth = `Basic ${Buffer.from('billing-test:local-test-only').toString('base64')}`;
+		const prizeRequest = (userId, payload) => grantPrize(new NextRequest(`http://localhost/api/admin/users/${userId}/prize`, {
+			method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: auth }, body: JSON.stringify(payload) }),
+			{ params: Promise.resolve({ id: userId }) });
+		const wallet = (userId, kind) => prisma.budgetWallet.findUnique({ where: { userId_kind: { userId, kind } } });
+		const buyer = await prisma.user.findUniqueOrThrow({ where: { email: 'plan-buyer@billing-test.invalid' } });
+		const newcomer = await prisma.user.create({ data: { email: 'prize-newcomer@billing-test.invalid' } });
+		const key = randomUUID();
+		const first = await prizeRequest(buyer.id, { key, usd: 100, days: 120, note: 'Winner' });
+		const replay = await prizeRequest(buyer.id, { key, usd: 100, days: 120, note: 'Winner' });
+		const changed = await prizeRequest(buyer.id, { key, usd: 50, days: 120, note: 'Winner' });
+		const fresh = await prizeRequest(newcomer.id, { key: randomUUID(), usd: 100, days: 120, note: 'Winner' });
+		const prize = await wallet(buyer.id, 'contest_prize');
+		const amazonBefore = (await wallet(buyer.id, 'amazon_bonus'))?.balanceMicros ?? null;
+		const days = Math.round((prize.expiresAt.getTime() - Date.now()) / 86_400_000);
+
+		const step = await reserveBudget(buyer.id, 'minimax.minimax-m2.5', 'bedrock', 2_000_000, 0.3, 1.2);
+		await settleBudget(step.id, { prompt_tokens: 1_000_000, completion_tokens: 0 });
+		const newcomerStep = await reserveBudget(newcomer.id, 'minimax.minimax-m2.5', 'bedrock', 2_000_000, 0.3, 1.2);
+		await settleBudget(newcomerStep.id, { prompt_tokens: 1_000_000, completion_tokens: 0 });
+		const prizeAfterStep = (await wallet(buyer.id, 'contest_prize')).balanceMicros;
+		const amazonAfterStep = (await wallet(buyer.id, 'amazon_bonus'))?.balanceMicros ?? null;
+
+		// A plan purchase overwrites the plan's Amazon bonus and a plan removal zeroes it; the prize stays.
+		await prisma.$transaction(tx => applyTariffPurchase(tx, buyer.id, tariffPlan('main'), 'month', `prize-check-${randomUUID()}`, 30_000_000));
+		await prisma.$transaction(tx => clearTariffPlan(tx, buyer.id, 'prize check', `prize-clear-${randomUUID()}`));
+		const prizeAfterPlans = (await wallet(buyer.id, 'contest_prize')).balanceMicros;
+
+		const account = await (await getAccount(new NextRequest('http://localhost/api/account', {
+			headers: { Authorization: `Bearer ${await encryptJWT({ userId: newcomer.id })}` } }))).json();
+		const models = (await (await getModels(new NextRequest('http://localhost/api/models', {
+			headers: { Authorization: `Bearer ${await encryptJWT({ userId: newcomer.id })}` } }))).json()).data;
+		const newcomerBudget = await prisma.accountBudget.findUniqueOrThrow({ where: { userId: newcomer.id } });
+		assert.deepEqual({
+			statuses: [first.status, replay.status, changed.status, fresh.status],
+			prize: [prize.balanceMicros, prize.grantedMicros, days],
+			buyerStep: [step.walletId === prize.id, step.walletMicros, amazonAfterStep],
+			prizeAfterStep, prizeAfterPlans,
+			newcomer: [newcomerStep.walletMicros, newcomerBudget.balanceMicros, account.user.contestPrize?.leftMicros, account.user.contestPrize?.grantedMicros],
+			pickerKind: models.find(item => item.id === 'minimax.minimax-m2.5')?.arni_bonus?.kind ?? null,
+			ledger: (await prisma.budgetEntry.findMany({ where: { userId: newcomer.id }, orderBy: { createdAt: 'asc' } })).map(entry => [entry.kind, entry.amountMicros, entry.note.split(':')[0]]),
+		}, {
+			statuses: [200, 200, 409, 200],
+			prize: [100_000_000, 100_000_000, 120],
+			buyerStep: [true, 2_000_000, amazonBefore],
+			prizeAfterStep: 99_700_000, prizeAfterPlans: 99_700_000,
+			newcomer: [2_000_000, 0, 99_700_000, 100_000_000],
+			pickerKind: 'prize',
+			ledger: [['grant', 100_000_000, `Приз конкурса · Winner · до ${(await wallet(newcomer.id, 'contest_prize')).expiresAt.toISOString().slice(0, 10)}`], ['reserve', -2_000_000, 'wallet'], ['refund', 1_700_000, 'wallet']],
+		});
+	});
+
 	console.log(`${passed} billing checks passed on disposable PostgreSQL.`);
 }
 main().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => prisma.$disconnect());
