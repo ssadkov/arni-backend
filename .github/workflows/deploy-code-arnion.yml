@@ -1,0 +1,57 @@
+name: Deploy code.arnion.ru
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'sites/**'
+      - '.github/workflows/deploy-code-arnion.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-code-arnion
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Build landing
+        working-directory: sites
+        run: node scripts/build.mjs
+
+      - name: Check build
+        run: |
+          test -f sites/dist/ru/index.html
+          test -f sites/dist/ru/oauth/client-metadata.json
+          grep -q 'id="pricing"' sites/dist/ru/index.html
+          grep -q 'https://chat.arnion.kz/#plan' sites/dist/ru/index.html
+
+      - name: Deploy to code.arnion.ru
+        env:
+          SSH_KEY: ${{ secrets.CODE_ARNION_SSH_KEY }}
+          SSH_HOST: ${{ secrets.CODE_ARNION_SSH_HOST }}
+          SSH_USER: ${{ secrets.CODE_ARNION_SSH_USER }}
+        run: |
+          set -euo pipefail
+          test -n "$SSH_KEY"
+          test -n "$SSH_HOST"
+          test -n "$SSH_USER"
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -T 15 -t ed25519 "$SSH_HOST" >> ~/.ssh/known_hosts
+          rsync -az --delete \
+            --exclude '.well-known/' \
+            -e "ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes" \
+            sites/dist/ru/ "${SSH_USER}@${SSH_HOST}:"
+          curl -fsS https://code.arnion.ru/ | grep -q 'id="pricing"'
+          curl -fsS https://code.arnion.ru/healthz | grep -q '^ok'
