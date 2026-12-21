@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { chooseRoutedModel, isModelAccessDenied, isRejected, rememberRejected } from './openRouterStatus.ts';
+import { chooseRoutedModel, isModelAccessDenied, isRejected, isRetryableFreeModelFailure, rememberRejected } from './openRouterStatus.ts';
 
 test('a harness-only refusal counts as access denied, moderation does not', () => {
 	// 2026-11-13: inkling-2-small:free answered 403 to every request routed to it.
@@ -9,6 +9,19 @@ test('a harness-only refusal counts as access denied, moderation does not', () =
 		[isModelAccessDenied(403, harness), isModelAccessDenied(403, '{"error":{"message":"Input was flagged by moderation"}}'), isModelAccessDenied(429, harness)],
 		[true, false, false],
 	);
+});
+
+test('free routing retries a provider-compatibility 404 and preserves the response body', async () => {
+	const message = 'No endpoints found that can handle the requested parameters.';
+	const response = Response.json({ error: { message, code: 404 } }, { status: 404 });
+	assert.equal(await isRetryableFreeModelFailure(response), true);
+	assert.equal((await response.json()).error.message, message);
+	assert.deepEqual(await Promise.all([
+		isRetryableFreeModelFailure(new Response(message, { status: 404 })),
+		isRetryableFreeModelFailure(Response.json({ error: { message: 'Model not found' } }, { status: 404 })),
+		isRetryableFreeModelFailure(new Response(message, { status: 400 })),
+		isRetryableFreeModelFailure(new Response(null, { status: 429 })),
+	]), [true, false, false, true]);
 });
 
 test('a refused model stays out of routing for six hours', () => {
