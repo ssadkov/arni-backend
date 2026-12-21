@@ -1,4 +1,5 @@
 import { BudgetError } from '../budget';
+import { LUNA_MODEL } from '../tariffs';
 import { isFreeRouterId } from './freeModels.js';
 
 export type RouterModel = {
@@ -12,18 +13,35 @@ export type RouterModel = {
 };
 
 let cached: { until: number; models: RouterModel[] } | undefined;
+const modelsUrl = 'https://openrouter.ai/api/v1/models';
 
-/** Public metadata only; credentials and user grants are never cached here. */
 /** Listed by OpenRouter, but refused for this app: 502 "only available on agentic harnesses" (2026-10-30). */
 const UNUSABLE_MODELS = new Set(['thinkingmachines/inkling:free']);
 
-export async function routerCatalog(): Promise<RouterModel[]> {
-	if (cached && cached.until > Date.now()) { return cached.models; }
-	const response = await fetch('https://openrouter.ai/api/v1/models?supported_parameters=tools', { cache: 'no-store', signal: AbortSignal.timeout(12_000) });
+async function fetchRouterModels(url: string): Promise<RouterModel[]> {
+	const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(12_000) });
 	if (!response.ok) { throw new BudgetError('catalog_unavailable', 'Каталог моделей временно недоступен. Повторите запрос.', 503); }
 	const data = await response.json();
 	if (!Array.isArray(data.data)) { throw new BudgetError('catalog_unavailable', 'Некорректный каталог моделей.', 503); }
-	const models: RouterModel[] = data.data.filter((row: RouterModel) => typeof row.id === 'string' && row.supported_parameters?.includes('tools') && !UNUSABLE_MODELS.has(row.id));
+	return data.data;
+}
+
+/** Public metadata only; credentials and user grants are never cached here. */
+export async function routerCatalog(): Promise<RouterModel[]> {
+	if (cached && cached.until > Date.now()) { return cached.models; }
+	const catalog = await fetchRouterModels(`${modelsUrl}?supported_parameters=tools`);
+	const models = catalog.filter(row => typeof row.id === 'string' && row.supported_parameters?.includes('tools') && !UNUSABLE_MODELS.has(row.id));
+	const lunaIndex = models.findIndex(row => row.id === LUNA_MODEL);
+	if (lunaIndex !== -1) {
+		// The parameter-filtered listing quotes Luna Flex. Chat traffic uses the standard tier by default.
+		const standard = await fetchRouterModels(modelsUrl).catch(() => []);
+		const pricing = standard.find(row => row.id === LUNA_MODEL)?.pricing;
+		if (pricing?.prompt != null && pricing.completion != null) {
+			models[lunaIndex] = { ...models[lunaIndex], pricing };
+		} else {
+			models.splice(lunaIndex, 1);
+		}
+	}
 	cached = { until: Date.now() + 60_000, models };
 	return models;
 }
