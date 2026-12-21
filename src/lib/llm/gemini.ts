@@ -39,22 +39,29 @@ export function geminiBody(body: ChatBody, model: string): Record<string, unknow
 }
 
 /**
- * Google streams each tool call whole but without the `index` OpenAI clients use to assemble them.
- * Adds a running index to every `data:` event; other lines and `[DONE]` pass through untouched.
+ * Gemini omits tool call indexes and can finish a tool-call turn with `stop`.
+ * Normalize streamed tool turns to the OpenAI format expected by agent clients.
  */
-export function withToolCallIndexes(source: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
+export function normalizeGeminiToolStream(source: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
 	const decoder = new TextDecoder();
 	const encoder = new TextEncoder();
 	let buffer = '';
 	let next = 0;
+	const toolChoices = new Set<number>();
 	const fix = (event: string) => {
 		if (!event.startsWith('data: ') || event === 'data: [DONE]') { return event; }
 		try {
 			const json = JSON.parse(event.slice(6));
 			let changed = false;
-			for (const choice of json.choices || []) {
+			for (const [position, choice] of (json.choices || []).entries()) {
+				const choiceIndex = choice.index ?? position;
 				for (const call of choice.delta?.tool_calls || []) {
+					if (call.id && call.function?.name) { toolChoices.add(choiceIndex); }
 					if (call.index === undefined) { call.index = next++; changed = true; }
+				}
+				if (choice.finish_reason === 'stop' && toolChoices.has(choiceIndex)) {
+					choice.finish_reason = 'tool_calls';
+					changed = true;
 				}
 			}
 			return changed ? `data: ${JSON.stringify(json)}` : event;
@@ -132,7 +139,7 @@ export async function completeWithGemini(body: ChatBody, models: readonly string
 		const headers = new Headers(response.headers);
 		headers.set('X-Llm-Provider', 'gemini');
 		headers.set('X-Llm-Model', model);
-		const stream = body.stream && response.body ? withToolCallIndexes(response.body) : response.body;
+		const stream = body.stream && response.body ? normalizeGeminiToolStream(response.body) : response.body;
 		return { response: new Response(stream, { status: response.status, headers }), model };
 	}
 	return null;
