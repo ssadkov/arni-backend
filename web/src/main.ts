@@ -14,8 +14,23 @@ const PENDING_BILLING_KEY = 'arni.web.billingSection';
 
 type Chat = { id: string; title: string; updatedAt: string };
 type Hit = { title: string; url: string; snippet: string };
-type ImageRef = { id: string; mediaType: string };
+type ImageRef = { id: string; mediaType: string; preview?: string };
 type Message = { id: string; role: string; text: string; status: string; sources: Hit[]; images: ImageRef[] };
+type Attachment = { file: File; preview: string; id?: string };
+type ChatDraft = { text: string; attachment: Attachment | null; imageMode: boolean };
+type ChatAction = 'messages' | 'images' | 'background';
+type PendingTurn = { action: ChatAction; user: Message; reply: Message };
+type ChatView = {
+  key: string;
+  id: string;
+  title: string;
+  draft: ChatDraft;
+  messages: Message[];
+  pending: PendingTurn | null;
+  loading: boolean;
+  unread: boolean;
+  status: { text: string; error: boolean };
+};
 type BudgetWindow = { usedMicros: number; limitMicros: number; requests: number; requestLimit: number; resetsAt: string | null };
 type Bonus = {
   models: string[];
@@ -62,6 +77,7 @@ type ImageGenModel = {
   costMicros: number;
   supportsReference?: boolean;
 };
+type BackgroundRemoval = { name: string; costMicros: number };
 
 const app = document.querySelector<HTMLDivElement>('#app');
 if (!app) {
@@ -70,18 +86,16 @@ if (!app) {
 
 let token = localStorage.getItem(TOKEN_KEY) || '';
 let chats: Chat[] = [];
-let activeId = '';
-let messages: Message[] = [];
+const chatViews = new Map<string, ChatView>();
+let nextDraftId = 0;
+let nextTurnId = 0;
+let activeChat = createChatView();
 let account: Account | null = null;
 let models: Model[] = [];
-let pendingImage: { file: File; preview: string; id?: string } | null = null;
-let imageMode = false;
 let imageModels: ImageGenModel[] = [];
 let imageGenEnabled: boolean | null = null;
 let imageGenDefault = '';
-let backgroundRemoval: { name: string; costMicros: number } | null = null;
-let sending = false;
-let opening = false;
+let backgroundRemoval: BackgroundRemoval | null = null;
 let chatListRequest = 0;
 let chatsLoading = false;
 let chatsError = false;
@@ -123,10 +137,10 @@ function escapeHtml(value: string) {
   return value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char] || char));
 }
 
-async function api(path: string, init: RequestInit = {}) {
+async function api(path: string, init: RequestInit = {}, requestToken = token) {
   const headers = new Headers(init.headers);
-  if (token) {
-    headers.set('Authorization', `Bearer ${token}`);
+  if (requestToken) {
+    headers.set('Authorization', `Bearer ${requestToken}`);
   }
   headers.set('X-Arni-Client', 'web');
   if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
@@ -176,7 +190,7 @@ async function refreshImageConfig() {
       enabled?: boolean;
       default_model?: string;
       models?: ImageGenModel[];
-      backgroundRemoval?: { name: string; costMicros: number };
+      backgroundRemoval?: BackgroundRemoval;
     };
     backgroundRemoval = body.backgroundRemoval ?? null;
     imageGenEnabled = body.enabled === true;
@@ -712,26 +726,33 @@ function renderApp() {
   document.querySelector('#remove-background')?.addEventListener('click', () => void removeBackground());
   document.querySelector<HTMLFormElement>('#composer')?.addEventListener('submit', event => {
     event.preventDefault();
-    void send(imageMode);
+    void send();
   });
   document.querySelector<HTMLTextAreaElement>('#input')?.addEventListener('keydown', event => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && matchMedia('(pointer: fine)').matches) {
       event.preventDefault();
-      void send(imageMode);
+      void send();
     }
   });
-  document.querySelector('#input')?.addEventListener('input', paintComposer);
+  document.querySelector<HTMLTextAreaElement>('#input')?.addEventListener('input', event => {
+    activeChat.draft.text = (event.currentTarget as HTMLTextAreaElement).value;
+    paintComposer();
+  });
   document.querySelector('#show-tools')?.addEventListener('click', () => setToolsOpen(document.querySelector<HTMLElement>('#tool-panel')?.hidden ?? false));
   document.querySelector('#attach-image')?.addEventListener('click', () => {
     setToolsOpen(false, true);
     document.querySelector<HTMLInputElement>('#file')?.click();
   });
   document.querySelector('#draw')?.addEventListener('click', () => {
-    imageMode = true;
+    const chat = activeChat;
+    chat.draft.imageMode = true;
     setToolsOpen(false);
     setStatus('');
     paintComposer();
     void refreshImageConfig().then(() => {
+      if (activeChat !== chat || !chat.draft.imageMode) {
+        return;
+      }
       if (imageGenEnabled === false) {
         setStatus('Генерация изображений пока недоступна для этого аккаунта.', true);
       }
@@ -739,7 +760,7 @@ function renderApp() {
     });
   });
   document.querySelector('#image-mode')?.addEventListener('click', () => {
-    imageMode = false;
+    activeChat.draft.imageMode = false;
     setStatus('');
     paintComposer();
     document.querySelector<HTMLTextAreaElement>('#input')?.focus();
@@ -829,13 +850,18 @@ function paintChats() {
   if (!list || !heading) {
     return;
   }
-  heading.textContent = chats.find(chat => chat.id === activeId)?.title || 'Новый чат';
+  heading.textContent = activeChat.title || 'Новый чат';
   heading.title = heading.textContent;
   const query = document.querySelector<HTMLInputElement>('#chat-search')!.value.trim().toLocaleLowerCase('ru');
-  const matching = chats.filter(chat => (chat.title || 'Новый чат').toLocaleLowerCase('ru').includes(query));
+  const remoteIds = new Set(chats.map(chat => chat.id));
+  const localRows = [...chatViews.values()].filter(chat => chat.title && !remoteIds.has(chat.key))
+    .map(chat => ({ id: chat.key, title: chat.title }));
+  const matching = [...localRows, ...chats].filter(chat => (chat.title || 'Новый чат').toLocaleLowerCase('ru').includes(query));
   const rows = matching.map(chat => {
     const title = escapeHtml(chat.title || 'Новый чат');
-    return `<button class="chat-row" type="button" title="${title}" data-id="${escapeHtml(chat.id)}" ${chat.id === activeId ? 'aria-current="true"' : ''} ${sending || opening ? 'disabled' : ''}>${title}</button>`;
+    const view = chatViews.get(chat.id);
+    const progress = view?.pending ? 'В работе' : view?.unread ? 'Новое' : '';
+    return `<button class="chat-row" type="button" title="${title}" data-id="${escapeHtml(chat.id)}" ${chat.id === activeChat.key ? 'aria-current="true"' : ''}><span class="chat-row-title">${title}</span>${progress ? `<small class="chat-row-status">${progress}</small>` : ''}</button>`;
   }).join('');
   let status = '';
   if (chatsError) {
@@ -849,6 +875,8 @@ function paintChats() {
     document.querySelector<HTMLInputElement>('#chat-search')?.focus();
     void refreshChats();
   });
+  const signOutButton = document.querySelector<HTMLButtonElement>('#sign-out');
+  if (signOutButton) { signOutButton.disabled = [...chatViews.values()].some(chat => !!chat.pending); }
 }
 
 function paintModels() {
@@ -914,9 +942,15 @@ function setToolsOpen(open: boolean, returnFocus = false) {
   }
 }
 
-function setStatus(text: string, error = false) {
+function setStatus(text: string, error = false, chat = activeChat) {
+  chat.status = { text, error };
+  if (chat === activeChat) { paintStatus(); }
+}
+
+function paintStatus() {
   const status = document.querySelector<HTMLElement>('#status');
   if (status) {
+    const { text, error } = activeChat.status;
     status.textContent = text;
     status.hidden = !text;
     status.classList.toggle('error', error);
@@ -929,8 +963,8 @@ function paintImageGenModels() {
   if (!picker || !options) {
     return;
   }
-  picker.hidden = !imageMode;
-  if (!imageMode) {
+  picker.hidden = !activeChat.draft.imageMode;
+  if (picker.hidden) {
     return;
   }
   if (!imageModels.length) {
@@ -950,6 +984,9 @@ function paintImageGenModels() {
 
 function paintComposer() {
   const input = document.querySelector<HTMLTextAreaElement>('#input')!;
+  const { imageMode, attachment: pendingImage } = activeChat.draft;
+  const sending = !!activeChat.pending;
+  const opening = activeChat.loading;
   input.placeholder = imageMode ? pendingImage ? 'Опишите, что изменить' : 'Опишите изображение' : 'Напишите сообщение…';
   input.style.height = 'auto';
   input.style.height = `${input.scrollHeight}px`;
@@ -967,8 +1004,6 @@ function paintComposer() {
   const modelTrigger = document.querySelector<HTMLButtonElement>('#show-models')!;
   modelTrigger.hidden = imageMode;
   modelTrigger.disabled = sending;
-  document.querySelector<HTMLButtonElement>('#new-chat')!.disabled = sending || opening;
-  document.querySelector<HTMLButtonElement>('#sign-out')!.disabled = sending || opening;
   paintImageGenModels();
   const imageCard = imageModels.find(item => item.id === selectedImageGenModel());
   const imageModelReady = !!imageCard && imageGenEnabled !== false && (!pendingImage || imageCard.supportsReference);
@@ -979,24 +1014,37 @@ function paintComposer() {
     : !selectedModel() || (!input.value.trim() && !pendingImage));
 }
 
-function paintMessages() {
+function visibleMessages(chat: ChatView) {
+  return chat.pending ? [...chat.messages, chat.pending.user, chat.pending.reply] : chat.messages;
+}
+
+function nearLatestMessage(thread: HTMLElement) {
+  return thread.scrollHeight - thread.clientHeight - thread.scrollTop < 64;
+}
+
+function paintMessages(followLatest = true) {
   const thread = document.querySelector('#thread');
   if (!thread) {
     return;
   }
-  document.querySelector('#conversation')?.classList.toggle('is-empty', !messages.length && !opening && !sending);
-  if (opening) {
+  const messages = visibleMessages(activeChat);
+  document.querySelector('#conversation')?.classList.toggle('is-empty', !messages.length && !activeChat.loading);
+  if (activeChat.loading && !messages.length) {
     thread.innerHTML = '<p class="muted empty-thread" role="status">Открываем чат…</p>';
     return;
   }
   if (!messages.length) {
-    thread.innerHTML = sending ? '' : '<div class="empty-thread"><h2>Чем помочь?</h2></div>';
+    thread.innerHTML = '<div class="empty-thread"><h2>Чем помочь?</h2></div>';
     return;
   }
+  const scrollTop = thread.scrollTop;
   thread.innerHTML = messages.map((message, index) => {
     const user = message.role === 'user';
     const author = user ? 'Вы' : 'Arni';
     const images = message.images.map(image => {
+      if (image.preview) {
+        return `<img src="${escapeHtml(image.preview)}" alt="Прикреплённое изображение" />`;
+      }
       const id = escapeHtml(image.id);
       const canEdit = imageGenEnabled && imageModels.some(model => model.supportsReference);
       return `<img data-image="${id}" alt="${user ? 'Прикреплённое изображение' : 'Изображение от Арни'}" />${user ? '' : `<div class="image-actions"><button type="button" data-download="${id}">Скачать PNG</button><button type="button" data-edit-image="${id}" ${canEdit ? '' : 'hidden'}>Редактировать</button></div>`}`;
@@ -1004,26 +1052,30 @@ function paintMessages() {
     const links = message.sources?.filter(hit => /^https?:\/\//i.test(hit.url));
     const sources = links?.length ? `<ol class="sources">${links.map(hit => `<li><a href="${escapeHtml(hit.url)}" target="_blank" rel="noreferrer">${escapeHtml(hit.title)}</a></li>`).join('')}</ol>` : '';
     const copy = message.text ? `<button class="icon-button copy-button" type="button" data-copy-index="${index}" aria-label="Копировать сообщение" title="Копировать сообщение">${icon('copy')}</button>` : '';
+    const pending = activeChat.pending;
+    const liveReply = pending?.reply === message;
+    const activity = pending?.action === 'images' ? 'Создаём изображение…' : pending?.action === 'background' ? 'Убираем фон…' : 'Арни печатает…';
+    const content = liveReply && !message.text ? `<span class="turn-progress" role="status">${activity}</span>` : renderMarkdown(message.text);
     return `<article class="bubble${user ? ' user' : ''}" aria-labelledby="message-author-${index}">
       <div class="message-header"><span id="message-author-${index}">${author}</span>${copy}</div>
-      <div class="message-text">${renderMarkdown(message.text)}</div>
+      <div class="message-text"${liveReply ? ' data-live-reply' : ''}>${content}</div>
       ${images}${sources}${message.status === 'incomplete' ? '<p class="muted">Ответ оборвался.</p>' : ''}
     </article>`;
   }).join('');
   thread.querySelectorAll<HTMLImageElement>('img[data-image]').forEach(image => {
     void loadImage(image).then(() => {
       // An image has no height until it loads, so the first scroll leaves a fresh result below the fold.
-      if (image.isConnected) {
+      if (followLatest && image.isConnected) {
         thread.scrollTop = thread.scrollHeight;
       }
     });
   });
-  thread.scrollTop = thread.scrollHeight;
+  thread.scrollTop = followLatest ? thread.scrollHeight : scrollTop;
 }
 
 async function copyMessage(event: Event) {
   const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('[data-copy-index]') : null;
-  const message = button && messages[Number(button.dataset.copyIndex)];
+  const message = button && visibleMessages(activeChat)[Number(button.dataset.copyIndex)];
   if (!button || !message?.text) {
     return;
   }
@@ -1061,6 +1113,7 @@ async function downloadImage(event: Event) {
   if (!id) {
     return;
   }
+  const chat = activeChat;
   try {
     const response = await api(`/api/web/images/${id}`);
     if (!response.ok) {
@@ -1072,7 +1125,7 @@ async function downloadImage(event: Event) {
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
   } catch {
-    setStatus('Не удалось скачать картинку. Попробуйте ещё раз.', true);
+    setStatus('Не удалось скачать картинку. Попробуйте ещё раз.', true, chat);
   }
 }
 
@@ -1080,11 +1133,11 @@ async function editImage(event: Event) {
   const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('[data-edit-image]') : null;
   const id = button?.dataset.editImage;
   const model = imageModels.find(item => item.supportsReference);
-  if (!button || !id || !imageGenEnabled || !model || sending || opening) {
+  const chat = activeChat;
+  if (!button || !id || !imageGenEnabled || !model || chat.pending || chat.loading) {
     return;
   }
-  const chatId = activeId;
-  const initialAttachment = pendingImage;
+  const initialAttachment = chat.draft.attachment;
   button.disabled = true;
   try {
     const response = await api(`/api/web/images/${encodeURIComponent(id)}`);
@@ -1092,17 +1145,16 @@ async function editImage(event: Event) {
       throw new Error(await errorMessage(response));
     }
     const png = await response.blob();
-    if (activeId !== chatId || pendingImage !== initialAttachment || sending || opening) {
+    if (activeChat !== chat || chat.draft.attachment !== initialAttachment || chat.pending || chat.loading) {
       return;
     }
-    imageMode = true;
+    chat.draft.imageMode = true;
     localStorage.setItem(IMAGE_GEN_MODEL_KEY, model.id);
     showAttachment(new File([png], `arni-${id.slice(0, 8)}.png`, { type: 'image/png' }));
+    void refreshImageConfig();
     document.querySelector<HTMLTextAreaElement>('#input')?.focus();
   } catch (error) {
-    if (activeId === chatId) {
-      setStatus(error instanceof Error ? error.message : 'Не удалось открыть картинку для редактирования.', true);
-    }
+    setStatus(error instanceof Error ? error.message : 'Не удалось открыть картинку для редактирования.', true, chat);
   } finally {
     button.disabled = false;
   }
@@ -1153,6 +1205,10 @@ async function refreshChats() {
     const body = await response.json() as { chats: Chat[] };
     if (request === chatListRequest) {
       chats = body.chats;
+      for (const { id, title } of chats) {
+        const view = chatViews.get(id);
+        if (view && title !== 'Новый чат') { view.title = title; }
+      }
     }
   } catch {
     if (request === chatListRequest) {
@@ -1167,57 +1223,60 @@ async function refreshChats() {
 }
 
 async function openChat(id: string) {
-  if (sending || opening) {
-    return;
-  }
-  setChatsOpen(false);
-  opening = true;
-  setStatus('');
-  paintChats();
-  paintMessages();
-  paintComposer();
+  const chat = chatViews.get(id) ?? createChatView(id, chats.find(item => item.id === id)?.title);
+  chatViews.set(id, chat);
+  const shouldLoad = chat.id && !chat.pending && !chat.loading;
+  if (shouldLoad) { chat.loading = true; }
+  selectChat(chat);
+  if (!shouldLoad) { return; }
   try {
-    await loadChat(id);
-    activeId = id;
-    clearDraft();
+    chat.messages = await readChat(chat.id);
   } catch (error) {
-    setStatus(error instanceof Error ? error.message : 'Не удалось открыть чат.', true);
+    setStatus(error instanceof Error ? error.message : 'Не удалось открыть чат.', true, chat);
   } finally {
-    opening = false;
-    paintChats();
-    paintMessages();
-    paintComposer();
-    if (document.activeElement === document.body) {
-      document.querySelector<HTMLElement>('#chat-title')?.focus();
+    chat.loading = false;
+    if (activeChat === chat) {
+      paintMessages();
+      paintComposer();
     }
   }
 }
 
-async function loadChat(id: string) {
-  const response = await api(`/api/web/chats/${id}/messages`);
+async function readChat(id: string, requestToken = token) {
+  const response = await api(`/api/web/chats/${id}/messages`, {}, requestToken);
   if (!response.ok) {
     throw new Error(await errorMessage(response));
   }
   const body = await response.json() as { messages: Message[] };
-  messages = body.messages;
+  return body.messages;
+}
+
+function createChatView(id = '', title = ''): ChatView {
+  return {
+    key: id || `draft-${++nextDraftId}`, id, title: title === 'Новый чат' ? '' : title,
+    draft: { text: '', attachment: null, imageMode: false },
+    messages: [], pending: null, loading: false, unread: false, status: { text: '', error: false },
+  };
+}
+
+function selectChat(chat: ChatView) {
+  if (activeChat !== chat && !chatViews.has(activeChat.key)) { clearAttachment(); }
+  activeChat = chat;
+  chat.unread = false;
+  setChatsOpen(false);
+  setToolsOpen(false);
+  paintChats();
+  paintMessages();
+  paintDraft();
+  paintStatus();
+  if (document.activeElement === document.body) {
+    document.querySelector<HTMLElement>('#chat-title')?.focus();
+  }
 }
 
 function newChat() {
-  activeId = '';
-  messages = [];
-  clearDraft();
-  setStatus('');
-  setChatsOpen(false);
-  paintChats();
-  paintMessages();
-  paintComposer();
+  selectChat(createChatView());
   document.querySelector<HTMLTextAreaElement>('#input')?.focus();
-}
-
-function clearDraft() {
-  document.querySelector<HTMLTextAreaElement>('#input')!.value = '';
-  clearAttachment();
-  imageMode = false;
 }
 
 async function loadMemory() {
@@ -1243,12 +1302,34 @@ async function saveMemory() {
   status.textContent = response.ok ? 'Сохранено' : await errorMessage(response);
 }
 
-function clearAttachment() {
-  if (pendingImage) {
-    URL.revokeObjectURL(pendingImage.preview);
-    pendingImage = null;
+function clearAttachment(chat = activeChat) {
+  if (chat.draft.attachment) {
+    URL.revokeObjectURL(chat.draft.attachment.preview);
+    chat.draft.attachment = null;
   }
-  document.querySelector<HTMLImageElement>('#file-preview')?.removeAttribute('src');
+  if (chat === activeChat) { paintAttachment(); }
+}
+
+function paintAttachment() {
+  const preview = document.querySelector<HTMLImageElement>('#file-preview')!;
+  const name = document.querySelector('#file-name')!;
+  const attachment = activeChat.draft.attachment;
+  if (attachment) {
+    preview.src = attachment.preview;
+    name.textContent = attachment.file.name;
+  } else {
+    preview.removeAttribute('src');
+    name.textContent = '';
+  }
+}
+
+function paintDraft() {
+  const input = document.querySelector<HTMLTextAreaElement>('#input')!;
+  if (input.value !== activeChat.draft.text) {
+    input.value = activeChat.draft.text;
+  }
+  paintAttachment();
+  paintComposer();
 }
 
 function attachFile() {
@@ -1267,12 +1348,10 @@ function attachFile() {
 
 function showAttachment(file: File) {
   clearAttachment();
-  pendingImage = { file, preview: URL.createObjectURL(file) };
-  document.querySelector<HTMLImageElement>('#file-preview')!.src = pendingImage.preview;
-  document.querySelector('#file-name')!.textContent = file.name;
+  activeChat.draft.attachment = { file, preview: URL.createObjectURL(file) };
   const model = models.find(item => item.id === selectedModel());
-  setStatus(!imageMode && model && !supportsImage(model) ? 'Чтобы отправить картинку в чат, выберите модель с поддержкой изображений.' : '');
-  paintComposer();
+  setStatus(!activeChat.draft.imageMode && model && !supportsImage(model) ? 'Чтобы отправить картинку в чат, выберите модель с поддержкой изображений.' : '');
+  paintDraft();
 }
 
 function readAttachment(file: File) {
@@ -1284,10 +1363,10 @@ function readAttachment(file: File) {
   });
 }
 
-async function uploadImage(image: NonNullable<typeof pendingImage>) {
+async function uploadImage(image: Attachment, requestToken: string) {
   if (!image.id) {
     const dataUrl = await readAttachment(image.file);
-    const response = await api('/api/web/images', { method: 'POST', body: JSON.stringify({ dataUrl }) });
+    const response = await api('/api/web/images', { method: 'POST', body: JSON.stringify({ dataUrl }) }, requestToken);
     if (!response.ok) {
       throw new Error(await errorMessage(response));
     }
@@ -1297,76 +1376,60 @@ async function uploadImage(image: NonNullable<typeof pendingImage>) {
   return image.id;
 }
 
-async function ensureChat() {
-  if (!activeId) {
-    const response = await api('/api/web/chats', { method: 'POST' });
+async function ensureChat(view: ChatView, requestToken: string) {
+  if (!view.id) {
+    const response = await api('/api/web/chats', { method: 'POST' }, requestToken);
     if (!response.ok) {
       throw new Error(await errorMessage(response));
     }
     const chat = await response.json() as Chat;
-    activeId = chat.id;
-    chats.unshift(chat);
+    if (requestToken !== token) { throw new Error('Сеанс завершён.'); }
+    chatViews.delete(view.key);
+    view.id = view.key = chat.id;
+    chatViews.set(view.key, view);
+    chats.unshift({ ...chat, title: view.title });
     paintChats();
   }
-  return activeId;
+  return view.id;
 }
 
-function finishRequest() {
-  sending = false;
-  paintMessages();
-  paintComposer();
+function finishRequest(chat: ChatView, requestToken: string) {
+  chat.pending = null;
+  if (requestToken !== token) { return; }
+  if (chat === activeChat) {
+    const thread = document.querySelector<HTMLElement>('#thread');
+    paintMessages(!thread || nearLatestMessage(thread));
+    paintDraft();
+  }
   paintChats();
   void refreshChats();
   void refreshAccount().then(() => { paintLimits(); paintModels(); }).catch(() => undefined);
+  void refreshImageConfig();
 }
 
 /** Needs no chat model and leaves the typed draft alone. */
-async function removeBackground() {
-  const image = pendingImage;
-  if (sending || opening || !image || !backgroundRemoval) {
+function removeBackground() {
+  const chat = activeChat;
+  const image = chat.draft.attachment;
+  const offer = backgroundRemoval;
+  if (chat.pending || chat.loading || !image || !offer) {
     return;
   }
   if (imageGenEnabled === false) {
     setStatus('Чтобы убрать фон, нужен действующий баланс: пополните его в меню аккаунта.', true);
     return;
   }
-  sending = true;
-  setToolsOpen(false);
-  setStatus('Убираем фон…');
-  paintChats();
-  paintComposer();
-  let chatId = '';
-  try {
-    chatId = await ensureChat();
-    const imageId = await uploadImage(image);
-    const response = await api(`/api/web/chats/${chatId}/background`, { method: 'POST', body: JSON.stringify({ imageId }) });
-    if (!response.ok) {
-      throw new Error(await errorMessage(response));
-    }
-    clearAttachment();
-    await loadChat(chatId);
-    setStatus('');
-  } catch (error) {
-    if (chatId && image.id) {
-      // The answer can be lost after the result was saved; then the picture is already in the chat.
-      await loadChat(chatId).then(() => {
-        if (pendingImage === image && messages.some(message => message.images.some(item => item.id === image.id))) {
-          clearAttachment();
-        }
-      }).catch(() => undefined);
-    }
-    setStatus(error instanceof Error ? error.message : 'Не удалось убрать фон.', true);
-  } finally {
-    finishRequest();
-  }
+  void submitTurn(chat, 'background', offer.name, async requestToken =>
+    ({ imageId: await uploadImage(image, requestToken) }));
 }
 
-async function send(draw: boolean) {
-  if (sending || opening) {
+function send() {
+  const chat = activeChat;
+  if (chat.pending || chat.loading) {
     return;
   }
-  const text = document.querySelector<HTMLTextAreaElement>('#input')!.value.trim();
-  const image = pendingImage;
+  const { text: input, attachment: image, imageMode: draw } = chat.draft;
+  const text = input.trim();
   const model = selectedModel();
   if (draw ? !text : !model || (!text && !image)) {
     return;
@@ -1390,65 +1453,87 @@ async function send(draw: boolean) {
     return;
   }
 
-  sending = true;
-  setToolsOpen(false);
-  setStatus(draw
-    ? `Создаём изображение${imageGenCard ? ` · ${imageGenCard.name} · ${imageGenCard.modelName || imageGenCard.id} · ${money(imageGenCard.costMicros)}` : ''}…`
-    : 'Готовим ответ…');
-  paintChats();
-  paintComposer();
-  let submitted = false;
-  try {
-    await ensureChat();
-    const imageId = !draw && image ? await uploadImage(image) : undefined;
-    const path = draw ? 'images' : 'messages';
-    const payload = draw
-      ? { prompt: text, aspect_ratio: '1:1', model: imageGenModel, ...(image ? { reference_image: await readAttachment(image.file) } : {}) }
-      : { text, model, imageId };
-    submitted = true;
-    const response = await api(`/api/web/chats/${activeId}/${path}`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    if (!response.ok) {
-      throw new Error(await errorMessage(response));
-    }
-    document.querySelector<HTMLTextAreaElement>('#input')!.value = '';
-    clearAttachment();
-    if (!draw) {
-      if (!response.body) {
-        throw new Error('Не удалось получить ответ.');
-      }
-      paintComposer();
-      await streamReply(response.body, text, imageId);
-    }
-    await loadChat(activeId);
-    setStatus('');
-  } catch (error) {
-    if (submitted) {
-      const knownIds = new Set(messages.map(message => message.id));
-      await loadChat(activeId).then(() => {
-        const saved = messages.some(message => !knownIds.has(message.id) && message.role === 'user' &&
-          (image?.id ? message.images.some(item => item.id === image.id) : message.text === text));
-        if (saved) {
-          document.querySelector<HTMLTextAreaElement>('#input')!.value = '';
-          if (image) {
-            clearAttachment();
-          }
-        }
-      }).catch(() => undefined);
-    }
-    setStatus(error instanceof Error ? error.message : 'Не удалось отправить сообщение.', true);
-  } finally {
-    finishRequest();
+  if (draw) {
+    void submitTurn(chat, 'images', text, async () => ({
+      prompt: text, aspect_ratio: '1:1', model: imageGenModel,
+      ...(image ? { reference_image: await readAttachment(image.file) } : {}),
+    }));
+  } else {
+    void submitTurn(chat, 'messages', text, async requestToken =>
+      ({ text, model, imageId: image ? await uploadImage(image, requestToken) : undefined }));
   }
 }
 
-async function streamReply(body: ReadableStream<Uint8Array>, text: string, imageId?: string) {
-  const draft: Message = { id: 'draft', role: 'assistant', text: '', status: 'complete', sources: [], images: [] };
-  const images = imageId ? [{ id: imageId, mediaType: '' }] : [];
-  messages.push({ id: 'outgoing', role: 'user', text, status: 'complete', sources: [], images }, draft);
+async function submitTurn(chat: ChatView, action: ChatAction, text: string, prepare: (requestToken: string) => Promise<Record<string, unknown>>) {
+  const requestToken = token;
+  const draft = chat.draft;
+  const attachment = draft.attachment;
+  const turnId = ++nextTurnId;
+  const user: Message = {
+    id: `outgoing-${turnId}`, role: 'user', text, status: 'complete', sources: [],
+    images: attachment ? [{ id: '', mediaType: attachment.file.type, preview: attachment.preview }] : [],
+  };
+  const reply: Message = { id: `reply-${turnId}`, role: 'assistant', text: '', status: 'complete', sources: [], images: [] };
+  const knownIds = new Set(chat.messages.map(message => message.id));
+  chat.pending = { action, user, reply };
+  chat.title ||= (text || 'Картинка').slice(0, 80);
+  chat.draft = { ...draft, text: action === 'background' ? draft.text : '', attachment: null };
+  chatViews.set(chat.key, chat);
+  setToolsOpen(false);
+  setStatus('', false, chat);
+  paintChats();
   paintMessages();
+  paintDraft();
+  let submitted = false;
+  let accepted = false;
+  try {
+    const chatId = await ensureChat(chat, requestToken);
+    const payload = await prepare(requestToken);
+    if (requestToken !== token) { throw new Error('Сеанс завершён.'); }
+    submitted = true;
+    const response = await api(`/api/web/chats/${chatId}/${action}`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }, requestToken);
+    if (!response.ok) {
+      throw new Error(await errorMessage(response));
+    }
+    accepted = true;
+    if (action === 'messages') {
+      if (!response.body) {
+        throw new Error('Не удалось получить ответ.');
+      }
+      await streamReply(chat, response.body, reply);
+    } else {
+      const result = await response.json() as { imageId?: string };
+      if (result.imageId) { reply.images = [{ id: result.imageId, mediaType: 'image/png' }]; }
+    }
+    chat.messages = await readChat(chatId, requestToken);
+  } catch (error) {
+    // The history can already contain the turn even if the HTTP response was lost.
+    const history = submitted && requestToken === token ? await readChat(chat.id, requestToken).catch(() => null) : null;
+    if (history) {
+      chat.messages = history;
+      accepted ||= history.some(message => !knownIds.has(message.id) && message.role === 'user' &&
+        (attachment?.id && action !== 'images' ? message.images.some(item => item.id === attachment.id) : message.text === text));
+    } else if (accepted) {
+      user.images = attachment?.id && action !== 'images' ? [{ id: attachment.id, mediaType: attachment.file.type }] : [];
+      chat.messages.push(user);
+      if (reply.text || reply.images.length) { chat.messages.push(reply); }
+    }
+    setStatus(error instanceof Error ? error.message : 'Не удалось отправить сообщение.', true, chat);
+  } finally {
+    if (!accepted && requestToken === token) {
+      chat.draft = draft;
+    } else if (attachment) {
+      URL.revokeObjectURL(attachment.preview);
+    }
+    chat.unread = chat !== activeChat && accepted;
+    finishRequest(chat, requestToken);
+  }
+}
+
+async function streamReply(chat: ChatView, body: ReadableStream<Uint8Array>, draft: Message) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
@@ -1475,14 +1560,12 @@ async function streamReply(body: ReadableStream<Uint8Array>, text: string, image
       draft.sources = event.arni_sources ?? draft.sources;
       draft.text += event.choices?.[0]?.delta?.content || '';
     }
-    if (draft.text) {
-      setStatus('');
-    }
-    const reply = document.querySelector('#thread article:last-child .message-text');
-    if (reply) {
-      reply.innerHTML = renderMarkdown(draft.text);
-      const thread = document.querySelector('#thread')!;
-      thread.scrollTop = thread.scrollHeight;
+    if (chat === activeChat && draft.text) {
+      const reply = document.querySelector('[data-live-reply]');
+      const thread = document.querySelector<HTMLElement>('#thread')!;
+      const followReply = nearLatestMessage(thread);
+      if (reply) { reply.innerHTML = renderMarkdown(draft.text); }
+      if (followReply) { thread.scrollTop = thread.scrollHeight; }
     }
     if (done) {
       break;
@@ -1492,6 +1575,11 @@ async function streamReply(body: ReadableStream<Uint8Array>, text: string, image
 
 function signOut() {
   clearAttachment();
+  for (const chat of chatViews.values()) {
+    if (chat.draft.attachment) { URL.revokeObjectURL(chat.draft.attachment.preview); }
+  }
+  chatViews.clear();
+  activeChat = createChatView();
   chatListRequest++;
   billingRequest++;
   billingPayload = null;
