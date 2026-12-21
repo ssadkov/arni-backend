@@ -21,6 +21,9 @@ global.fetch = async (url, options) => {
 	if (String(url).includes('/chat/completions')) {
 		routerCalls++; routerBody = JSON.parse(options.body);
 		if (routerMode === 'daily-cap' && routerBody.model.endsWith(':free')) { return Response.json({ error: { message: 'Rate limit exceeded: free-models-per-day-high-balance. ', code: 429 } }, { status: 429 }); }
+		if (routerMode === 'no-endpoints' && routerBody.model.endsWith(':free')) {
+			return Response.json({ error: { message: 'No endpoints found that can handle the requested parameters.', code: 404 } }, { status: 404 });
+		}
 		if (routerMode === 'limited' && routerBody.model === 'test/vision:free') { return Response.json({ error: 'shared pool busy' }, { status: 429 }); }
 		return Response.json({ choices: [], usage: { prompt_tokens: 100, completion_tokens: 10, cost: routerBody.model.endsWith(':free') ? 0 : 0.00005 } });
 	}
@@ -212,6 +215,18 @@ async function main() {
 		const request = (selected, extra = {}) => new NextRequest('http://localhost/api/chat/completions', { method: 'POST', headers, body: JSON.stringify({ model: selected, messages: [{ role: 'user', content: 'Reserve test' }], max_tokens: 50, provider: { max_price: 0 }, reasoning: { enabled: false }, ...extra }) });
 		const snapshot = async () => ({ steps: (await prisma.user.findUniqueOrThrow({ where: { id: userId } })).freeStepsTotal, balance: (await prisma.accountBudget.findUniqueOrThrow({ where: { userId } })).balanceMicros });
 		process.env.GEMINI_API_KEY = 'mock-only';
+		routerMode = 'no-endpoints';
+		const beforeEndpointFailure = await snapshot();
+		const routerCallsBeforeEndpointFailure = routerCalls;
+		const tools = [{ type: 'function', function: { name: 'list_files', parameters: { type: 'object', properties: {} } } }];
+		const recovered = await post(request('test:free', { tools }));
+		assert.equal(recovered.status, 200);
+		assert.equal((await recovered.json()).choices[0].message.content, 'from gemini');
+		assert.equal(routerCalls - routerCallsBeforeEndpointFailure, 2);
+		assert.equal(geminiCalls.length, 1);
+		assert.equal(geminiCalls[0].tools[0].function.name, 'list_files');
+		assert.deepEqual(await snapshot(), { steps: beforeEndpointFailure.steps + 1, balance: beforeEndpointFailure.balance });
+
 		routerMode = 'daily-cap'; geminiMode = 'ok';
 
 		// Account-wide daily cap: no pointless hop to another :free model, Gemini answers.

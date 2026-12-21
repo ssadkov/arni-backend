@@ -246,6 +246,17 @@ export function isModelAccessDenied(status: number, errorText: string): boolean 
 	return status === 403 && !/moderat|flagged/i.test(errorText);
 }
 
+export async function isRetryableFreeModelFailure(response: Response): Promise<boolean> {
+	if ([429, 502, 503].includes(response.status)) {
+		return true;
+	}
+	if (response.status !== 404) {
+		return false;
+	}
+	const text = await response.clone().text();
+	return /(?:^|"message"\s*:\s*")\s*No endpoints found that can handle the requested parameters\b/i.test(text);
+}
+
 export function rememberRejected(model: string, now = Date.now()): void {
 	rejectedModels.set(model, now);
 }

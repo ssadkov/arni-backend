@@ -16,7 +16,7 @@ import { completeWithGemini, geminiPickerAllowed, parseGeminiPickerId } from '@/
 import { isTrialPick, PAID_DEEPSEEK_MODEL, paidDeepSeekKey, TRIAL_MODEL, TRIAL_PICKER_ID, trialAllowed, trialDailyLimitMicros, trialDayStart, trialProvider } from '@/lib/llm/trialModel';
 import { resolveLlmProvider } from '@/lib/llm/provider';
 import { recordModelRequest } from '@/lib/modelRequests';
-import { isModelAccessDenied, rememberRejected, rememberUnavailable, routeFreeModel } from '@/lib/openRouterStatus';
+import { isModelAccessDenied, isRetryableFreeModelFailure, rememberRejected, rememberUnavailable, routeFreeModel } from '@/lib/openRouterStatus';
 import { chatIdHeader } from '@/lib/chatIdHeader';
 import { BudgetError, reserveBudget, settleBudget } from '@/lib/budget';
 import { applyMarkup, markupPercentFor } from '@/lib/billingMarkup';
@@ -260,7 +260,7 @@ export async function POST(req: NextRequest) {
     // One extra hop when OpenRouter refuses a free model. The failed attempt is logged,
     // then the next healthy free model is tried once.
     const refusedText = isFreeModel && response.status === 403 ? await response.clone().text() : '';
-    if (isFreeModel && !geminiPick && ([429, 502, 503].includes(response.status) || isModelAccessDenied(response.status, refusedText))) {
+    if (isFreeModel && !geminiPick && (await isRetryableFreeModelFailure(response) || isModelAccessDenied(response.status, refusedText))) {
       const failedModel = trackedModel;
       const errorText = await response.text();
       await track(response.status, errorText, failedModel);
@@ -291,7 +291,7 @@ export async function POST(req: NextRequest) {
       }
       // Google's free tier is the reserve when OpenRouter has nothing left to try.
       let recovered = false;
-      if (!hopped || [429, 502, 503].includes(response.status)) {
+      if (!hopped || await isRetryableFreeModelFailure(response)) {
         if (!reservedUserId && process.env.GEMINI_API_KEY) {
           const step = await reserveFreeStep(user.id);
           if (step) {
