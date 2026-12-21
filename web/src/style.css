@@ -17,6 +17,21 @@
   --inverse: #fff;
   --error: #a23225;
   --link: #24664f;
+  /* Arni Lite 0.1.12 accent and quota colors */
+  --accent: #0078d4;
+  --accent-hover: #0067b8;
+  --on-accent: #fff;
+  --quota-track: #e4e7df;
+  --quota-bonus: #2ea043;
+  --quota-warning: #c48a12;
+  --quota-exhausted: #b42318;
+  --card: #fafaf8;
+  --card-line: #dce1d5;
+  --bonus-card: #f2faf4;
+  --bonus-line: #b7dfc1;
+  --bonus-chip: #dcf3e2;
+  --bonus-ink: #1f7a35;
+  --caution: #93622d;
   --shadow: 0 6px 24px #00000012;
   --reading-width: 46rem;
   --sidebar-width: 16.5rem;
@@ -42,6 +57,20 @@
     --inverse: #191d19;
     --error: #ffada0;
     --link: #a1dbc5;
+    --accent: #3a96dd;
+    --accent-hover: #5aa9e6;
+    --on-accent: #0b1a26;
+    --quota-track: #353e35;
+    --quota-bonus: #4cc266;
+    --quota-warning: #e0a83a;
+    --quota-exhausted: #ff8a7a;
+    --card: #1d211e;
+    --card-line: #485348;
+    --bonus-card: #1c2b20;
+    --bonus-line: #2f5c3b;
+    --bonus-chip: #24452d;
+    --bonus-ink: #8fe0a4;
+    --caution: #e0b07a;
     --shadow: 0 6px 24px #00000044;
     --overlay: #0009;
   }
@@ -111,7 +140,15 @@ button.primary:hover:not(:disabled), .actions a.primary:hover {
 }
 
 .sidebar-header { display: flex; align-items: center; justify-content: space-between; }
-.brand { padding: 0.125rem 0.5rem 0.375rem; font-size: 1.625rem; font-weight: 650; letter-spacing: -0.045em; }
+.brand { display: flex; padding: 0.125rem 0.375rem 0.375rem; }
+.logo { display: block; width: auto; height: 1.875rem; }
+.gate-logo { height: 3rem; }
+/* The logo artwork has dark lettering; flip lightness on dark backgrounds and keep the hue. */
+@media (prefers-color-scheme: dark) {
+  .logo { filter: invert(1) hue-rotate(180deg); }
+}
+button.accent { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+button.accent:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
 .new-chat, .account-button { display: flex; align-items: center; gap: 0.625rem; text-align: left; }
 .new-chat { font-weight: 600; }
 .chat-row, .model-option, .tool-panel button {
@@ -353,8 +390,8 @@ dialog h2 { font-size: 1.125rem; }
 .plan-quota-card.is-bonus { background: var(--surface); border-color: var(--link); }
 .limits-bar { margin-top: 0.25rem; }
 .plan-progress { height: 0.5rem; border-radius: 999px; background: var(--surface); overflow: hidden; }
-.plan-progress-fill { height: 100%; background: var(--action); border-radius: 999px; }
-.plan-progress-fill.is-warning { background: #c58b1a; }
+.plan-progress-fill { height: 100%; background: var(--accent); border-radius: 999px; }
+.plan-progress-fill.is-warning { background: var(--quota-warning); }
 .plan-progress-fill.is-exhausted { background: var(--error); }
 .plan-buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .plan-note, .plan-warning { font-size: 0.8125rem; }
@@ -392,3 +429,36 @@ dialog h2 { font-size: 1.125rem; }
   .send-button { display: inline-grid; place-items: center; width: 2.75rem; padding: 0; }
   .send-button span { display: none; }
 }
+
+#account-dialog { width: min(26rem, calc(100vw - 1.5rem)); }
+#account-dialog .account-content { gap: 0.75rem; }
+.plan-summary { display: grid; gap: 0.5rem; }
+.plan-header { display: flex; align-items: baseline; justify-content: space-between; gap: 0.5rem; padding: 0 0.125rem 0.25rem; }
+.plan-header strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.9375rem; }
+.plan-header span, .quota-meta, .quota-title { color: var(--muted); }
+.plan-header span { flex: none; font-size: 0.8125rem; }
+.quota-card { display: grid; gap: 0.375rem; padding: 0.625rem 0.75rem; border: 1px solid var(--card-line); border-radius: 0.5rem; background: var(--card); }
+.quota-card.is-bonus { background: var(--bonus-card); border-color: var(--bonus-line); }
+.quota-row { display: grid; gap: 0.3rem; }
+.quota-row + .quota-row { margin-top: 0.375rem; }
+.quota-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; font-size: 0.8125rem; font-weight: 600; }
+.quota-title { margin: 0 0 0.125rem; font-size: 0.8125rem; font-weight: 600; }
+.quota-chip { margin-left: 0.375rem; padding: 0.0625rem 0.375rem; border-radius: 0.25rem; background: var(--bonus-chip); color: var(--bonus-ink); font-size: 0.75rem; }
+.quota-meta { margin: 0; font-size: 0.78rem; }
+.quota-bar { height: 5px; border-radius: 999px; background: var(--quota-track); overflow: hidden; }
+.quota-fill { height: 100%; border-radius: inherit; background: var(--accent); }
+.quota-fill.is-bonus { background: var(--quota-bonus); }
+.quota-fill.is-warning { background: var(--quota-warning); }
+.quota-fill.is-exhausted { background: var(--quota-exhausted); }
+.plan-access { margin: 0; padding: 0 0.125rem; color: var(--caution); font-size: 0.8125rem; }
+.plan-steps { padding: 0 0.125rem; }
+.account-actions { display: grid; grid-template-columns: 1fr auto 1fr; gap: 0.375rem; }
+.account-actions button { min-height: 2.5rem; border-radius: 0.375rem; }
+.account-actions button:not(.accent) { background: var(--panel); }
+.account-actions button[hidden] { display: none; }
+.account-actions:has(> #show-topup[hidden]) { grid-template-columns: 1fr 1fr; }
+.account-links { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+.account-links button, .account-footer button { min-height: 2.25rem; padding: 0.25rem 0.625rem; border-color: transparent; background: transparent; font-size: 0.875rem; }
+.account-footer { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding-top: 0.625rem; border-top: 1px solid var(--line); }
+.account-email { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.8125rem; font-weight: 600; }
+.account-footer button { color: var(--muted); }
