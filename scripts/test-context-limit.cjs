@@ -15,6 +15,8 @@ const catalog = [
 		pricing: { prompt: '0.000001', completion: '0.000005', request: '0' } },
 	{ id: 'test/paid-no-context', name: 'paid without context', supported_parameters: ['tools'],
 		pricing: { prompt: '0.000001', completion: '0.000005', request: '0' } },
+	{ id: 'openai/gpt-6-luna', name: 'Luna', supported_parameters: ['tools'], context_length: 1050000,
+		pricing: { prompt: '0.0000001', completion: '0.0000005', overrides: [{ prompt: '0.0000002', completion: '0.00000075' }] } },
 ];
 global.fetch = async () => ({ ok: true, json: async () => ({ data: catalog }) });
 
@@ -60,4 +62,8 @@ async function outcome(model, bytes) {
 		noContext250k: 'context_too_large',
 	});
 	console.log('PASS paid OpenRouter context limit uses the published window, caps the reservation and keeps the floor');
+	const luna = agentBody('openai/gpt-6-luna', 25_000);
+	await budgetPrice(luna, 'openrouter', luna.model);
+	assert.deepEqual(luna.provider.max_price, { prompt: 0.2, completion: 0.75, request: 0 });
+	console.log('PASS Luna sends the published decimal price ceiling exactly');
 })().catch(error => { console.error(error); process.exit(1); });

@@ -70,8 +70,8 @@ export async function budgetPrice(body: BudgetBody, source: string, model: strin
 		}
 		// Reserve the highest published tier and image-token rate. The provider's
 		// reported USD cost remains authoritative when settling the reservation.
-		input = Math.max(Number(price.prompt), Number(price.image || 0), ...(price.overrides || []).map(tier => Number(tier.prompt || price.prompt))) * 1_000_000;
-		output = Math.max(Number(price.completion), ...(price.overrides || []).map(tier => Number(tier.completion || price.completion))) * 1_000_000;
+		input = routerPricePerMillion(Math.max(Number(price.prompt), Number(price.image || 0), ...(price.overrides || []).map(tier => Number(tier.prompt || price.prompt))));
+		output = routerPricePerMillion(Math.max(Number(price.completion), ...(price.overrides || []).map(tier => Number(tier.completion || price.completion))));
 		routerWriteRate = Math.max(Number(price.input_cache_write || 0), ...(price.overrides || []).map(tier => Number(tier.input_cache_write || 0))) * 1_000_000;
 		if (price.input_cache_read != null) { routerReadRate = Math.max(Number(price.input_cache_read), ...(price.overrides || []).map(tier => Number(tier.input_cache_read || price.input_cache_read))) * 1_000_000; }
 		if (model === PAID_DEEPSEEK_MODEL) {
@@ -113,6 +113,11 @@ export async function budgetPrice(body: BudgetBody, source: string, model: strin
 		reservedMicros: costMicros(reservedInputTokens, body.max_tokens || 4096, Math.max(input, cacheWritePerMillion, routerWriteRate), output),
 		// Charged when an answer ends without usage: the prompt was sent, the output limit was never generated.
 		promptMicros: costMicros(reservedInputTokens, 0, input, output) };
+}
+
+/** Avoid sending a cap such as 0.19999999999999998 for a $0.20 endpoint. */
+function routerPricePerMillion(price: number): number {
+	return Number((price * 1_000_000).toPrecision(15));
 }
 
 /** The context OpenRouter publishes for a model, or undefined when the catalog has none. */

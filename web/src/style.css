@@ -324,7 +324,7 @@ button.accent:hover:not(:disabled) { background: var(--accent-hover); border-col
 .attachment #file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .attachment-action { flex: none; white-space: nowrap; background: var(--panel); border-color: var(--line); }
 .attachment-action[hidden] { display: none; }
-.bubble .download-image { display: block; width: fit-content; margin-top: 0.5rem; font-size: 0.875rem; }
+.image-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; font-size: 0.875rem; }
 @media (max-width: 420px) {
   .attachment #file-name { display: none; }
 }

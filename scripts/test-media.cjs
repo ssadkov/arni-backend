@@ -6,7 +6,12 @@ const Module = require('node:module');
 const ts = require('typescript');
 let routerCalls = 0, routerBody, routerMode = 'success', geminiMode = 'ok';
 const geminiCalls = [];
+const openAiImageCalls = [];
 global.fetch = async (url, options) => {
+	if (String(url).startsWith('https://api.openai.com/v1/images/')) {
+		openAiImageCalls.push({ url: String(url), body: options.body });
+		return Response.json({ data: [{ b64_json: png }] });
+	}
 	if (String(url).includes('generativelanguage.googleapis.com')) {
 		const sent = JSON.parse(options.body); geminiCalls.push(sent);
 		if (geminiMode === 'down') { return new Response('unavailable', { status: 503 }); }
@@ -59,6 +64,7 @@ const check = async (name, run) => { await run(); console.log(`PASS ${name}`); p
 async function main() {
 	// Prisma loads the developer's .env, which holds a real Gemini key; only the new check enables a mock one.
 	delete process.env.GEMINI_API_KEY;
+	delete process.env.OPENAI_API_KEY;
 	process.env.OPENROUTER_API_KEY = 'mock-only';
 	process.env.AWS_BEARER_TOKEN_BEDROCK = 'mock-only';
 	process.env.AWS_BEARER_TOKEN_BEDROCK_IMAGES = 'mock-images-only';
@@ -425,6 +431,55 @@ async function main() {
 		const exported = await csv(new NextRequest('http://localhost/api/admin/usage/export', { headers: { Authorization: `Basic ${Buffer.from('billing-test:local-test-only').toString('base64')}` } }));
 		assert.equal(exported.status, 200); const text = await exported.text(); assert.match(text, /unitPriceMicros/); assert.match(text, /"40000"/);
 		await prisma.user.delete({ where: { id: other.id } });
+	});
+	await check('Sunburst sends multipart references, validates them, and replays desktop requests', async () => {
+		process.env.OPENAI_API_KEY = 'mock-images-only';
+		const { NextRequest } = require('next/server');
+		const { SUNBURST_MODEL } = require('../src/lib/imageOffers.ts');
+		const route = require('../src/app/api/images/generations/route.ts');
+		const jwt = await require('../src/lib/jwt.ts').encryptJWT({ userId });
+		const headers = { Authorization: `Bearer ${jwt}`, 'Content-Type': 'application/json' };
+		const url = 'http://localhost/api/images/generations';
+		const catalog = await (await route.GET(new NextRequest(url, { headers }))).json();
+		assert.equal(catalog.models.find(model => model.id === SUNBURST_MODEL).supportsReference, true);
+		const key = crypto.randomUUID();
+		const input = { model: SUNBURST_MODEL, prompt: 'Добавь логотип', reference_image: imagePart.image_url.url };
+		const post = (body, requestKey = key) => route.POST(new NextRequest(url, {
+			method: 'POST', headers: { ...headers, 'Idempotency-Key': requestKey }, body: JSON.stringify(body),
+		}));
+		assert.equal((await post({ ...input, model: IMAGE_MODEL })).status, 400);
+		assert.equal((await post({ ...input, reference_image: 'https://example.test/logo.png' })).status, 400);
+		const response = await post(input);
+		assert.equal(response.status, 200);
+		const created = await response.json();
+		assert.equal((await (await post(input)).json()).id, created.id);
+		const changed = Buffer.concat([Buffer.from(png, 'base64'), Buffer.from([0])]);
+		assert.equal((await post({ ...input, reference_image: `data:image/png;base64,${changed.toString('base64')}` })).status, 409);
+		assert.equal(openAiImageCalls.length, 1);
+		const [edit] = openAiImageCalls;
+		assert.equal(edit.url, 'https://api.openai.com/v1/images/edits');
+		assert.deepEqual([edit.body.get('model'), edit.body.get('prompt'), edit.body.get('quality')], [SUNBURST_MODEL, input.prompt, 'medium']);
+		assert.deepEqual(Buffer.from(await edit.body.get('image[]').arrayBuffer()), Buffer.from(png, 'base64'));
+		assert.equal((await post({ model: SUNBURST_MODEL, prompt: 'Создай открытку' }, crypto.randomUUID())).status, 200);
+		assert.equal(openAiImageCalls[1].url, 'https://api.openai.com/v1/images/generations');
+	});
+	await check('web Sunburst saves both the source and generated PNG in chat history', async () => {
+		const { NextRequest } = require('next/server');
+		const { SUNBURST_MODEL } = require('../src/lib/imageOffers.ts');
+		const chat = await prisma.webChat.create({ data: { userId } });
+		const jwt = await require('../src/lib/jwt.ts').encryptJWT({ userId });
+		const headers = { Authorization: `Bearer ${jwt}`, 'Content-Type': 'application/json' };
+		const context = { params: Promise.resolve({ id: chat.id }) };
+		const response = await require('../src/app/api/web/chats/[id]/images/route.ts').POST(new NextRequest('http://localhost', {
+			method: 'POST', headers, body: JSON.stringify({ model: SUNBURST_MODEL, prompt: 'Используй приложенный логотип', reference_image: imagePart.image_url.url }),
+		}), context);
+		assert.equal(response.status, 201);
+		const created = await response.json();
+		const result = await require('../src/app/api/web/chats/[id]/messages/route.ts').GET(new NextRequest('http://localhost', { headers }), context);
+		const { messages } = await result.json();
+		assert.deepEqual(messages.map(message => [message.role, message.images.length]), [['user', 1], ['assistant', 1]]);
+		assert.equal(messages[1].images[0].id, created.imageId);
+		assert.equal(openAiImageCalls[2].url, 'https://api.openai.com/v1/images/edits');
 	});
 	console.log(`${passed} media checks passed on disposable PostgreSQL.`);
 }

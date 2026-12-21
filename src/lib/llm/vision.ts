@@ -6,14 +6,14 @@ export const MAX_CHAT_BYTES = 3_800_000;
 export function supportsScreenshots(model: string) { return modelCapabilities(model).vision; }
 
 /** Accept embedded screenshots only; never fetch model-supplied URLs on the server. */
-export function decodeScreenshot(value: unknown) {
-	if (typeof value !== 'string' || value.length > Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 40) {
-		throw new BudgetError('invalid_image', 'Прикрепите PNG/JPEG размером до 2,5 МБ.', 400);
+export function decodeScreenshot(value: unknown, maxBytes = MAX_IMAGE_BYTES) {
+	if (typeof value !== 'string' || value.length > Math.ceil(maxBytes / 3) * 4 + 40) {
+		throw new BudgetError('invalid_image', `Прикрепите PNG/JPEG размером до ${(maxBytes / 1_000_000).toLocaleString('ru-RU')} МБ.`, 400);
 	}
 	const match = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
 	if (!match) { throw new BudgetError('invalid_image', 'Скриншот должен быть встроенным PNG/JPEG, а не ссылкой.', 400); }
 	const bytes = Buffer.from(match[2], 'base64');
-	if (bytes.length > MAX_IMAGE_BYTES || bytes.toString('base64') !== match[2]) { throw new BudgetError('invalid_image', 'Некорректный размер или base64 изображения.', 400); }
+	if (bytes.length > maxBytes || bytes.toString('base64') !== match[2]) { throw new BudgetError('invalid_image', 'Некорректный размер или base64 изображения.', 400); }
 	let width = 0; let height = 0;
 	if (match[1] === 'png' && bytes.length >= 24 && bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) && bytes.toString('ascii', 12, 16) === 'IHDR') {
 		width = bytes.readUInt32BE(16); height = bytes.readUInt32BE(20);

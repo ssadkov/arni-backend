@@ -819,6 +819,8 @@ async function main() {
 		};
 		const billing = async () => (await getBilling(new NextRequest('http://localhost/api/billing', { headers }))).json();
 		const on = await billing();
+		assert.ok(on.usage.some(row => row.costMicros > 0));
+		assert.ok(on.usage.every(row => !Object.hasOwn(row, 'providerCostMicros')));
 		const sold = { entryMonth: await open('entry-month'), mainYear: await open('main-year'), programmer: await open('programmer-month'), bogus: await open('gold-month'), topup: await open(null) };
 		delete process.env.TARIFFS_ENABLED;
 		const off = await billing();
