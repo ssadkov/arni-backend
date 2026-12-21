@@ -5,6 +5,7 @@ import { accountPayload } from '@/lib/freeSteps';
 import { budgetSnapshot } from '@/lib/budget';
 import { readDeepSeekBonus } from '@/lib/deepSeekBonus';
 import { readAmazonBonusModelLabels } from '@/lib/amazonBonusModels';
+import { contestPrizeState, readContestPrize } from '@/lib/contestPrize';
 import { billingRates } from '@/lib/billingCurrency';
 import { planState, rollTariffIfElapsed } from '@/lib/tariffAccount';
 import { AMAZON_BONUS_KIND, TARIFF_PERIOD_KIND } from '@/lib/tariffPeriod';
@@ -50,8 +51,8 @@ export async function GET(req: NextRequest) {
 	}
 
 	const now = new Date();
-	const [initialBudget, rates, wallet] = await Promise.all([
-		prisma.accountBudget.findUnique({ where: { userId } }), billingRates(), readDeepSeekBonus(userId),
+	const [initialBudget, rates, wallet, prizeWallet] = await Promise.all([
+		prisma.accountBudget.findUnique({ where: { userId } }), billingRates(), readDeepSeekBonus(userId), readContestPrize(userId),
 	]);
 	const rolled = await rollTariffIfElapsed(userId, initialBudget, now);
 	const budget = rolled ? await prisma.accountBudget.findUnique({ where: { userId } }) : initialBudget;
@@ -71,6 +72,7 @@ export async function GET(req: NextRequest) {
 		plansOpen: tariffsEnabled(),
 		authProvider,
 		budget: budget ? budgetSnapshot(budget, now, wallet) : null,
+		contestPrize: contestPrizeState(prizeWallet, now),
 		billingRates: rates,
 	} }, {
 		headers: { 'Cache-Control': 'no-store', ...headers },

@@ -45,6 +45,7 @@ type Account = {
   email: string;
   plan?: string;
   tariffPlan?: CurrentPlan | null;
+  contestPrize?: { leftMicros: number; grantedMicros: number; expiresAt: string } | null;
   plansOpen?: boolean;
   freeSteps: { remaining: number; limit: number; resetsAt: string };
   budget?: {
@@ -65,7 +66,7 @@ type Model = {
   arni_default?: boolean;
   arni_free?: boolean;
   arni_provider?: string;
-  arni_bonus?: { balanceMicros: number; grantedMicros?: number; expiresAt: string; kind?: 'amazon' | 'deepseek' };
+  arni_bonus?: { balanceMicros: number; grantedMicros?: number; expiresAt: string; kind?: 'amazon' | 'deepseek' | 'prize' };
   architecture?: { input_modalities?: string[] };
 };
 type ImageGenModel = {
@@ -427,7 +428,7 @@ function limitsHtml() {
   const state = budget && !budget.enabled ? '<p class="error">Доступ приостановлен.</p>'
     : budget && budget.expired ? '<p class="error">Срок основного доступа истёк.</p>' : '';
   const term = !budget ? '' : new Date(budget.validUntil).getUTCFullYear() >= 2099 ? 'без срока' : `до ${escapeHtml(budget.validUntil.slice(0, 10))}`;
-  return `<div>${state}<dl>
+  return `${prizeCardHtml(formatDate)}<div>${state}<dl>
     ${plan ? `<div><dt>Тариф</dt><dd>«${escapeHtml(plan.title)}» закончился ${escapeHtml(formatDate(plan.paidUntil))}</dd></div>` : ''}
     ${budget && (!plan || budget.balanceMicros > 0) ? `<div><dt>${plan ? 'Доп. баланс' : 'Бюджет'}</dt><dd>${money(Math.max(0, budget.balanceMicros))} ${term}</dd></div>` : ''}
     ${budget?.bonus ? `<div><dt>Бонус DeepSeek</dt><dd>${escapeHtml(bonusSummary())}</dd></div>` : ''}
@@ -446,6 +447,20 @@ function quotaLevel(pct: number, fine: QuotaLevel = 'ok'): QuotaLevel {
 
 function quotaBar(pct: number, level: QuotaLevel) {
   return `<div class="quota-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><div class="quota-fill is-${level}" style="width:${pct}%"></div></div>`;
+}
+
+// A contest prize: its own USD on the Amazon models, spent before the plan's Amazon bonus.
+function prizeCardHtml(formatDate: (iso: string | null) => string) {
+  const prize = account?.contestPrize;
+  if (!prize || prize.leftMicros <= 0 || new Date() >= new Date(prize.expiresAt)) {
+    return '';
+  }
+  const pct = prize.grantedMicros > 0 ? Math.max(0, Math.min(100, Math.round(prize.leftMicros / prize.grantedMicros * 100))) : 0;
+  return `<section class="quota-card is-bonus">
+    <div class="quota-head"><span>Приз конкурса <span class="quota-chip">Бесплатно</span></span><strong>${money(prize.leftMicros)}</strong></div>
+    ${quotaBar(pct, quotaLevel(pct, 'bonus'))}
+    <p class="quota-meta">${escapeHtml(`Модели Amazon, списывается первым · до ${formatDate(prize.expiresAt)}`)}</p>
+  </section>`;
 }
 
 // Same cards as Arni Lite 0.1.12: main 30-day limit, Amazon bonus, current short-term windows.
@@ -510,7 +525,7 @@ function planCardsHtml(
       ${quotaBar(periodPct, quotaLevel(periodPct))}
       ${periodMeta}
     </section>
-    ${amazon}${deepseek}${windows}${access}${steps}
+    ${prizeCardHtml(formatDate)}${amazon}${deepseek}${windows}${access}${steps}
   </div>`;
 }
 
@@ -551,6 +566,10 @@ function accountSummary() {
 }
 
 function accountBonusLine() {
+  const prize = account?.contestPrize;
+  if (prize && prize.leftMicros > 0 && new Date() < new Date(prize.expiresAt)) {
+    return `Приз конкурса · ${money(prize.leftMicros)}`;
+  }
   const plan = account?.tariffPlan;
   if (isPlanActive(plan) && plan && plan.amazonLeftMicros > 0) {
     if ((plan.amazonGrantedMicros ?? 0) > 0) {
@@ -906,17 +925,19 @@ function paintModels() {
     return;
   }
   const hasActivePlan = isPlanActive(account?.tariffPlan);
+  const amazonFunded = (model: Model) => model.arni_bonus?.kind === 'amazon' || model.arni_bonus?.kind === 'prize';
+  const prizeFunded = matching.some(model => model.arni_bonus?.kind === 'prize');
   const groups = [
-    { title: 'Бонус Amazon (бесплатно)', models: matching.filter(model => model.arni_bonus?.kind === 'amazon') },
+    { title: prizeFunded ? 'Приз конкурса (бесплатно)' : 'Бонус Amazon (бесплатно)', models: matching.filter(amazonFunded) },
     { title: 'Бесплатные', models: matching.filter(model => model.arni_free === true) },
-    { title: hasActivePlan ? 'Модели тарифа' : 'Модели по бюджету', models: matching.filter(model => model.arni_free !== true && model.arni_bonus?.kind !== 'amazon') },
+    { title: hasActivePlan ? 'Модели тарифа' : 'Модели по бюджету', models: matching.filter(model => model.arni_free !== true && !amazonFunded(model)) },
   ];
   const bonus = account?.budget?.bonus;
   const showBonus = account?.budget?.enabled && bonus && activeBonus(bonus);
   list.innerHTML = groups.filter(group => group.models.length).map(group => `<section class="model-group">
     <h3>${group.title}</h3>
     ${group.models.map(model => `<button type="button" class="model-option" data-model="${escapeHtml(model.id)}" aria-pressed="${model.id === current}">
-      <span><strong>${escapeHtml(modelName(model))}</strong><small>${escapeHtml(model.arni_provider === 'bedrock' ? 'Amazon Bedrock' : model.arni_provider === 'openrouter' ? 'OpenRouter' : model.id)}${supportsImage(model) ? ' · Изображения' : ''}${model.arni_bonus?.kind === 'amazon' ? ' · Бонус Amazon' : showBonus && bonus.models.includes(model.id) ? ' · Бонус' : ''}</small></span>
+      <span><strong>${escapeHtml(modelName(model))}</strong><small>${escapeHtml(model.arni_provider === 'bedrock' ? 'Amazon Bedrock' : model.arni_provider === 'openrouter' ? 'OpenRouter' : model.id)}${supportsImage(model) ? ' · Изображения' : ''}${model.arni_bonus?.kind === 'prize' ? ' · Приз конкурса' : model.arni_bonus?.kind === 'amazon' ? ' · Бонус Amazon' : showBonus && bonus.models.includes(model.id) ? ' · Бонус' : ''}</small></span>
       ${model.id === current ? icon('check') : ''}
     </button>`).join('')}
   </section>`).join('');

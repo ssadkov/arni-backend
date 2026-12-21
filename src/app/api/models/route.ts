@@ -11,6 +11,7 @@ import { markedPerMillion, markupTable, percentFromTable } from '@/lib/billingMa
 import { geminiPickerAllowed, geminiPickerCatalog } from '@/lib/llm/gemini';
 import { paidDeepSeekRow, TRIAL_MAX_OUTPUT_TOKENS, trialAllowed, trialCatalogRow } from '@/lib/llm/trialModel';
 import { readAmazonBonusModelIds } from '@/lib/amazonBonusModels';
+import { readContestPrize } from '@/lib/contestPrize';
 import { readDeepSeekBonus } from '@/lib/deepSeekBonus';
 import { planAllowsModel, planMarkupPercent, planRouterModels, tariffPlan, type TariffPlan } from '@/lib/tariffs';
 import { AMAZON_BONUS_KIND } from '@/lib/tariffPeriod';
@@ -33,7 +34,7 @@ export async function GET(req: NextRequest) {
 		let gemini: Record<string, unknown>[] = [];
 		let trial = false;
 		let bonus: { balanceMicros: number; expiresAt: string; kind?: 'deepseek' | 'amazon' } | null = null;
-		let amazonBonus: { balanceMicros: number; grantedMicros: number; expiresAt: string; kind: 'amazon' } | null = null;
+		let amazonBonus: { balanceMicros: number; grantedMicros: number; expiresAt: string; kind: 'amazon' | 'prize' } | null = null;
 		let plan: TariffPlan | null = null;
 		let markups = new Map<string, number>();
 		const auth = req.headers.get('authorization');
@@ -51,10 +52,14 @@ export async function GET(req: NextRequest) {
 			markups = managed || trial ? await markupTable() : markups;
 			if (managed) {
 				const now = new Date();
-				const [wallet, amazonWallet] = await Promise.all([
+				const [wallet, planAmazonWallet, prizeWallet] = await Promise.all([
 					user.budget?.enabled ? readDeepSeekBonus(userId) : Promise.resolve(null),
 					user.budget?.enabled ? prisma.budgetWallet.findUnique({ where: { userId_kind: { userId, kind: AMAZON_BONUS_KIND } } }) : Promise.resolve(null),
+					user.budget?.enabled ? readContestPrize(userId) : Promise.resolve(null),
 				]);
+				// A live contest prize pays for the same models first, so the picker shows it in place of the plan bonus.
+				const prizeLive = prizeWallet && prizeWallet.balanceMicros > 0 && now < prizeWallet.expiresAt;
+				const amazonWallet = prizeLive ? prizeWallet : planAmazonWallet;
 				if (wallet && wallet.balanceMicros > 0 && now < wallet.expiresAt) {
 					bonus = { balanceMicros: wallet.balanceMicros, expiresAt: wallet.expiresAt.toISOString(), kind: 'deepseek' };
 				}
@@ -66,7 +71,7 @@ export async function GET(req: NextRequest) {
 						balanceMicros: amazonWallet.balanceMicros,
 						grantedMicros: amazonWallet.grantedMicros,
 						expiresAt: amazonWallet.expiresAt.toISOString(),
-						kind: 'amazon',
+						kind: prizeLive ? 'prize' : 'amazon',
 					};
 				}
 				const allowed = await modelsAllowedForUser(userId);
