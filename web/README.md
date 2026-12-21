@@ -19,6 +19,25 @@ Manual run: Actions → Deploy chat.arnion.kz → Run workflow.
 
 Public host: `https://chat.arnion.kz`
 
+## `chat-staging.arnion.kz`
+
+A pull request that changes `web/` runs `.github/workflows/deploy-chat-staging.yml`. It builds the PR head the same way and puts it on `https://chat-staging.arnion.kz`. There is one staging host, so the newest push wins. Production is not touched.
+
+- Staging uses the production API and real accounts, balances and chats. Do not pay from staging.
+- `https://chat-staging.arnion.kz/build.txt` shows the branch, PR and commit that are live there.
+- `robots.txt` on staging disallows indexing.
+- Sign-in comes back to staging because the chat passes `?return=<its origin>` to `/api/web/auth/*/start`. The API accepts only an origin listed in `WEB_APP_ORIGIN`.
+
+Setup, once (server steps for whoever runs the server: [`deploy/web-chat/staging-server.md`](../deploy/web-chat/staging-server.md)):
+
+1. DNS `chat-staging.arnion.kz` → the same server. Add an nginx site with its own directory, for example `/var/www/16_arnion/data/www/chat-staging.arnion.kz`. Copy the `chat.arnion.kz` rules: SPA fallback to `index.html` and `/healthz` returning `ok`. Add a TLS certificate.
+2. Add a separate deploy key, limited to the staging directory. Store it in the repository secrets `CHAT_STAGING_SSH_KEY`, `CHAT_STAGING_SSH_HOST` and `CHAT_STAGING_SSH_USER`.
+3. On Vercel, set `WEB_APP_ORIGIN=https://chat.arnion.kz,https://chat-staging.arnion.kz`. Production must stay first, because the desktop sign-in and the default redirect use the first entry.
+
+Until the secrets exist, the workflow skips the deploy with a notice instead of failing.
+
+Manual run for any branch: Actions → Deploy chat-staging.arnion.kz → Run workflow → ref.
+
 Build-time variable:
 
 ```

@@ -8,7 +8,7 @@ export async function GET(req: NextRequest) {
 	const code = url.searchParams.get('code');
 	const state = url.searchParams.get('state');
 	if (!cookie || !code || !state || cookie.state !== state || cookie.verifier !== 'yandex') {
-		return redirectToApp('/?error=oauth', secure);
+		return redirectToApp('/?error=oauth', secure, cookie?.returnOrigin);
 	}
 	try {
 		const redirectUri = `${apiPublicOrigin(req)}/api/web/auth/yandex/callback`;
@@ -25,13 +25,13 @@ export async function GET(req: NextRequest) {
 		});
 		const tokenBody = await tokenResponse.json().catch(() => null) as { access_token?: string } | null;
 		if (!tokenResponse.ok || !tokenBody?.access_token) {
-			return redirectToApp('/?error=oauth', secure);
+			return redirectToApp('/?error=oauth', secure, cookie?.returnOrigin);
 		}
 		const userId = await sessionFromProviderToken('yandex', tokenBody.access_token);
 		const loginCode = await issueLoginCode(userId);
-		return redirectToApp(`/?code=${loginCode}`, secure);
+		return redirectToApp(`/?code=${loginCode}`, secure, cookie?.returnOrigin);
 	} catch {
-		const response = redirectToApp('/?error=oauth', secure);
+		const response = redirectToApp('/?error=oauth', secure, cookie?.returnOrigin);
 		response.headers.set('Set-Cookie', clearOauthCookie(secure));
 		return response;
 	}

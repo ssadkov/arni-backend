@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { POST as exchangeIdentity } from '@/app/api/auth/exchange/route';
 import { BudgetError } from '@/lib/budget';
 import { decryptJWT } from '@/lib/jwt';
+import { allowedReturnOrigin } from '@/lib/webOrigins';
 import prisma from '@/lib/prisma';
 
 const COOKIE = 'arni_web_oauth';
@@ -46,8 +47,13 @@ export async function webUser(req: NextRequest) {
 	return { user, token };
 }
 
-export function oauthCookie(state: string, verifier: string, secure: boolean) {
-	const value = Buffer.from(JSON.stringify({ state, verifier })).toString('base64url');
+/** The `return` query parameter of a sign-in start, if it names an allowed web client origin. */
+export function requestedReturnOrigin(req: NextRequest) {
+	return allowedReturnOrigin(req.nextUrl.searchParams.get('return'));
+}
+
+export function oauthCookie(state: string, verifier: string, secure: boolean, returnOrigin?: string | null) {
+	const value = Buffer.from(JSON.stringify(returnOrigin ? { state, verifier, returnOrigin } : { state, verifier })).toString('base64url');
 	const parts = [`${COOKIE}=${value}`, 'HttpOnly', 'Path=/', 'Max-Age=600', 'SameSite=Lax'];
 	if (secure) {
 		parts.push('Secure');
@@ -55,17 +61,17 @@ export function oauthCookie(state: string, verifier: string, secure: boolean) {
 	return parts.join('; ');
 }
 
-export function readOauthCookie(req: NextRequest): { state: string; verifier: string } | null {
+export function readOauthCookie(req: NextRequest): { state: string; verifier: string; returnOrigin: string | null } | null {
 	const raw = req.cookies.get(COOKIE)?.value;
 	if (!raw) {
 		return null;
 	}
 	try {
-		const parsed = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')) as { state?: string; verifier?: string };
+		const parsed = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')) as { state?: string; verifier?: string; returnOrigin?: string };
 		if (!parsed.state || !parsed.verifier) {
 			return null;
 		}
-		return { state: parsed.state, verifier: parsed.verifier };
+		return { state: parsed.state, verifier: parsed.verifier, returnOrigin: allowedReturnOrigin(parsed.returnOrigin) };
 	} catch {
 		return null;
 	}
@@ -125,8 +131,8 @@ export async function sessionFromProviderToken(provider: 'yandex' | 'vk' | 'goog
 	return String(payload.userId);
 }
 
-export function redirectToApp(path: string, secure: boolean) {
-	const response = NextResponse.redirect(`${webAppOrigin()}${path}`);
+export function redirectToApp(path: string, secure: boolean, returnOrigin?: string | null) {
+	const response = NextResponse.redirect(`${allowedReturnOrigin(returnOrigin) || webAppOrigin()}${path}`);
 	response.headers.set('Set-Cookie', clearOauthCookie(secure));
 	return response;
 }
