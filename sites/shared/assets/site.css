@@ -1,16 +1,16 @@
 :root {
   color-scheme: light;
-  --ink: #111b32;
-  --muted: #51617b;
+  --ink: #1c1233;
+  --muted: #5e5676;
   --page: #fff;
-  --soft: #f3f6fb;
-  --line: #dae2f0;
-  --navy: #0a1428;
-  --navy-light: #13284b;
-  --white: #f6f8ff;
-  --on-dark-muted: #bccbe4;
-  --blue: #1c4ab5;
-  --sky: #a6c2ff;
+  --soft: #f6f3fd;
+  --line: #e4ddf2;
+  --navy: #1a0d36;
+  --navy-light: #2b1755;
+  --white: #faf7ff;
+  --on-dark-muted: #cdc1e6;
+  --blue: #6228f8;
+  --sky: #c9adff;
   --radius: 12px;
   --gutter: clamp(20px, 5vw, 60px);
   font-family: "Segoe UI", system-ui, sans-serif;
@@ -49,7 +49,7 @@ section, article { scroll-margin-top: 24px; }
   border-bottom: 1px solid #ffffff23;
 }
 .brand { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 700; font-size: 24px; }
-.brand img { border: 1px solid #ffffff29; border-radius: 8px; }
+.brand img { flex: none; }
 .section-nav, .topbar-actions, .languages { display: flex; align-items: center; }
 .section-nav { gap: clamp(12px, 2.4vw, 36px); }
 .topbar-actions { gap: clamp(8px, 1.4vw, 20px); }
@@ -86,13 +86,13 @@ section, article { scroll-margin-top: 24px; }
   min-width: 0;
   min-height: clamp(300px, 32vw, 438px);
   padding: clamp(16px, 3vw, 42px);
-  border: 1px solid #b7cdff35;
+  border: 1px solid #d3b8ff38;
   border-radius: 20px;
-  background: radial-gradient(ellipse at 77% 6%, #315cac 0%, #203e75 32%, #13264a 68%, #111d37 100%);
+  background: radial-gradient(ellipse at 77% 6%, #6a35c9 0%, #44208f 32%, #2a1459 68%, #1f0f40 100%);
 }
-.app-window { overflow: hidden; border-radius: var(--radius); background: var(--page); box-shadow: 0 18px 45px #050d24a6; }
+.app-window { overflow: hidden; border-radius: var(--radius); background: var(--page); box-shadow: 0 18px 45px #0d0422a6; }
 .app-title { display: flex; align-items: center; gap: 8px; min-height: 40px; padding-inline: 12px; background: var(--navy-light); color: var(--white); font-size: 13px; font-weight: 650; }
-.app-title img { border-radius: 4px; }
+.app-title img { flex: none; }
 .app-shot { width: 100%; height: auto; }
 .product-figure figcaption { position: absolute; inset: auto 16px 12px; text-align: center; color: var(--on-dark-muted); font-size: 13px; }
 
@@ -143,8 +143,8 @@ section, article { scroll-margin-top: 24px; }
   background: var(--page);
 }
 .pricing-card.featured {
-  border-color: #9bb6ef;
-  background: linear-gradient(180deg, #f7f9ff 0%, #eef3ff 100%);
+  border-color: #b79cf5;
+  background: linear-gradient(180deg, #faf7ff 0%, #f1ebff 100%);
 }
 .pricing-card h3 { font-size: clamp(22px, 2.4vw, 28px); letter-spacing: -0.035em; }
 .pricing-blurb { color: var(--muted); line-height: 1.5; }
