@@ -9,7 +9,7 @@ export async function GET(req: NextRequest) {
 	const state = url.searchParams.get('state');
 	const deviceId = url.searchParams.get('device_id') || '';
 	if (!cookie || !code || !state || cookie.state !== state || cookie.verifier === 'yandex' || cookie.verifier.startsWith(GOOGLE_VERIFIER_PREFIX)) {
-		return redirectToApp('/?error=oauth', secure);
+		return redirectToApp('/?error=oauth', secure, cookie?.returnOrigin);
 	}
 	try {
 		const redirectUri = `${apiPublicOrigin(req)}/api/web/auth/vk/callback`;
@@ -28,12 +28,12 @@ export async function GET(req: NextRequest) {
 		});
 		const tokenBody = await tokenResponse.json().catch(() => null) as { access_token?: string } | null;
 		if (!tokenResponse.ok || !tokenBody?.access_token) {
-			return redirectToApp('/?error=oauth', secure);
+			return redirectToApp('/?error=oauth', secure, cookie?.returnOrigin);
 		}
 		const userId = await sessionFromProviderToken('vk', tokenBody.access_token);
 		const loginCode = await issueLoginCode(userId);
-		return redirectToApp(`/?code=${loginCode}`, secure);
+		return redirectToApp(`/?code=${loginCode}`, secure, cookie?.returnOrigin);
 	} catch {
-		return redirectToApp('/?error=oauth', secure);
+		return redirectToApp('/?error=oauth', secure, cookie?.returnOrigin);
 	}
 }

@@ -1,20 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { allowedWebOrigins } from '@/lib/webOrigins';
 
-const DEFAULT_ORIGIN = 'https://chat.arnion.kz';
-
-export function allowedWebOrigins(): Set<string> {
-	const configured = (process.env.WEB_APP_ORIGIN || DEFAULT_ORIGIN)
-		.split(',')
-		.map(origin => origin.trim())
-		.filter(Boolean);
-	const origins = new Set(configured);
-	origins.add(DEFAULT_ORIGIN);
-	if (process.env.NODE_ENV !== 'production') {
-		origins.add('http://localhost:5173');
-		origins.add('http://127.0.0.1:5173');
-	}
-	return origins;
-}
+export { allowedReturnOrigin, allowedWebOrigins } from '@/lib/webOrigins';
 
 export function webCorsHeaders(req: NextRequest, extraExpose = ''): Record<string, string> {
 	const origin = req.headers.get('origin');

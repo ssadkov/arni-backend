@@ -8,7 +8,7 @@ export async function GET(req: NextRequest) {
 	const code = url.searchParams.get('code');
 	const state = url.searchParams.get('state');
 	if (!cookie || !code || !state || cookie.state !== state || !cookie.verifier.startsWith(GOOGLE_VERIFIER_PREFIX)) {
-		return redirectToApp('/?error=oauth', secure);
+		return redirectToApp('/?error=oauth', secure, cookie?.returnOrigin);
 	}
 	try {
 		const redirectUri = `${apiPublicOrigin(req)}/api/web/auth/google/callback`;
@@ -26,12 +26,12 @@ export async function GET(req: NextRequest) {
 		});
 		const tokenBody = await tokenResponse.json().catch(() => null) as { access_token?: string } | null;
 		if (!tokenResponse.ok || !tokenBody?.access_token) {
-			return redirectToApp('/?error=oauth', secure);
+			return redirectToApp('/?error=oauth', secure, cookie?.returnOrigin);
 		}
 		const userId = await sessionFromProviderToken('google', tokenBody.access_token);
 		const loginCode = await issueLoginCode(userId);
-		return redirectToApp(`/?code=${loginCode}`, secure);
+		return redirectToApp(`/?code=${loginCode}`, secure, cookie?.returnOrigin);
 	} catch {
-		return redirectToApp('/?error=oauth', secure);
+		return redirectToApp('/?error=oauth', secure, cookie?.returnOrigin);
 	}
 }

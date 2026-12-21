@@ -1,0 +1,112 @@
+name: Deploy chat-staging.arnion.kz
+
+# Puts a pull request's web chat on the staging host before it reaches chat.arnion.kz.
+# Production is untouched: it still deploys only from main via deploy-chat-arnion.yml.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'web/**'
+      - '.github/workflows/deploy-chat-staging.yml'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch, tag or commit to put on staging'
+        required: true
+        default: main
+
+# One staging host: the newest push wins, an older run in flight is cancelled.
+concurrency:
+  group: deploy-chat-staging
+  cancel-in-progress: true
+
+env:
+  STAGING_URL: https://chat-staging.arnion.kz
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Check staging is configured
+        id: gate
+        working-directory: .
+        env:
+          SSH_KEY: ${{ secrets.CHAT_STAGING_SSH_KEY }}
+          SSH_HOST: ${{ secrets.CHAT_STAGING_SSH_HOST }}
+          SSH_USER: ${{ secrets.CHAT_STAGING_SSH_USER }}
+        run: |
+          if [ -n "$SSH_KEY" ] && [ -n "$SSH_HOST" ] && [ -n "$SSH_USER" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Staging is not set up yet (CHAT_STAGING_SSH_* secrets are missing). Skipping the deploy."
+          fi
+
+      - name: Checkout
+        if: steps.gate.outputs.ready == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.event.pull_request.head.sha }}
+
+      - name: Setup Node
+        if: steps.gate.outputs.ready == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install
+        if: steps.gate.outputs.ready == 'true'
+        run: npm ci
+
+      - name: Build chat
+        if: steps.gate.outputs.ready == 'true'
+        env:
+          VITE_API_ORIGIN: https://api.arnion.ru
+        run: npm run build
+
+      - name: Mark the build
+        if: steps.gate.outputs.ready == 'true'
+        env:
+          REF_NAME: ${{ inputs.ref || github.head_ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          sha="$(git rev-parse --short HEAD)"
+          printf 'ref=%s\npr=%s\ncommit=%s\nbuilt=%s\n' "$REF_NAME" "${PR_NUMBER:-}" "$sha" "$(date -u +%FT%TZ)" > dist/build.txt
+          printf 'User-agent: *\nDisallow: /\n' > dist/robots.txt
+          echo "sha=$sha" >> "$GITHUB_ENV"
+
+      - name: Check build
+        if: steps.gate.outputs.ready == 'true'
+        working-directory: .
+        run: |
+          test -f web/dist/index.html
+          grep -q '/assets/' web/dist/index.html
+          grep -R -q 'https://api.arnion.ru' web/dist/assets
+
+      - name: Deploy to chat-staging.arnion.kz
+        if: steps.gate.outputs.ready == 'true'
+        working-directory: .
+        env:
+          SSH_KEY: ${{ secrets.CHAT_STAGING_SSH_KEY }}
+          SSH_HOST: ${{ secrets.CHAT_STAGING_SSH_HOST }}
+          SSH_USER: ${{ secrets.CHAT_STAGING_SSH_USER }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -T 15 -t ed25519 "$SSH_HOST" >> ~/.ssh/known_hosts
+          rsync -az --delete \
+            --exclude '.well-known/' \
+            -e "ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes" \
+            web/dist/ "${SSH_USER}@${SSH_HOST}:"
+          curl -fsS "$STAGING_URL/" | grep -q '/assets/'
+          curl -fsS "$STAGING_URL/healthz" | grep -q '^ok'
+          curl -fsS "$STAGING_URL/build.txt" | grep -q "commit=${sha}"
+          curl -fsS -o /dev/null -w '%{http_code}' "$STAGING_URL/plan" | grep -q 200
+          echo "### Staging: $STAGING_URL (commit ${sha})" >> "$GITHUB_STEP_SUMMARY"

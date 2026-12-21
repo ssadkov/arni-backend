@@ -5,6 +5,8 @@ import { renderMarkdown } from './markdown';
 
 const API = (import.meta.env.VITE_API_ORIGIN || 'https://api.arnion.ru').replace(/\/$/, '');
 const TOKEN_KEY = 'arni.web.token';
+// Brings sign-in back to this copy of the chat (production or staging); the API checks it against its allowlist.
+const RETURN = `?return=${encodeURIComponent(location.origin)}`;
 const MODEL_KEY = 'arni.web.model';
 const IMAGE_GEN_MODEL_KEY = 'arni.web.imageGenModel';
 const FREE_ONLY_KEY = 'arni.web.freeOnly';
@@ -383,9 +385,9 @@ function renderGate(message: string) {
     <p>Чат с памятью, картинками и поиском. Вход тот же, что в редакторе.</p>
     ${message ? `<p class="error">${escapeHtml(message)}</p>` : ''}
     <div class="actions">
-      <a class="primary" href="${API}/api/web/auth/yandex/start">${YANDEX_ICON}Войти через Яндекс</a>
-      <a href="${API}/api/web/auth/vk/start">${VK_ICON}Войти через VK</a>
-      <a href="${API}/api/web/auth/google/start">${GOOGLE_ICON}Войти через Google</a>
+      <a class="primary" href="${API}/api/web/auth/yandex/start${RETURN}">${YANDEX_ICON}Войти через Яндекс</a>
+      <a href="${API}/api/web/auth/vk/start${RETURN}">${VK_ICON}Войти через VK</a>
+      <a href="${API}/api/web/auth/google/start${RETURN}">${GOOGLE_ICON}Войти через Google</a>
     </div>
   </section></main>`;
 }

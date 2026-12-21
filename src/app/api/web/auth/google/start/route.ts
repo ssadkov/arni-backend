@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { webJson, webOptions } from '@/lib/webCors';
-import { apiPublicOrigin, GOOGLE_VERIFIER_PREFIX, oauthCookie, pkceChallenge, randomToken } from '@/lib/webSession';
+import { apiPublicOrigin, GOOGLE_VERIFIER_PREFIX, oauthCookie, pkceChallenge, randomToken, requestedReturnOrigin } from '@/lib/webSession';
 
 export function OPTIONS(req: NextRequest) {
 	return webOptions(req);
@@ -24,6 +24,6 @@ export function GET(req: NextRequest) {
 	url.searchParams.set('code_challenge_method', 'S256');
 	url.searchParams.set('prompt', 'select_account');
 	const response = new Response(null, { status: 302, headers: { Location: url.toString() } });
-	response.headers.append('Set-Cookie', oauthCookie(state, verifier, req.nextUrl.protocol === 'https:'));
+	response.headers.append('Set-Cookie', oauthCookie(state, verifier, req.nextUrl.protocol === 'https:', requestedReturnOrigin(req)));
 	return response;
 }
