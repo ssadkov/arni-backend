@@ -166,7 +166,8 @@ function renderHome(site, locale) {
   <meta name="description" content="${t.description}">
   <link rel="canonical" href="${absPath(site, locale, 'home')}">
 ${hreflangLinks(site, locale, 'home')}
-  <link rel="icon" href="${assets}arni-mark.png" type="image/png">
+  <link rel="icon" href="${assets}arni-star.svg" type="image/svg+xml">
+  <link rel="alternate icon" href="${assets}arni-mark.png" type="image/png">
   <link rel="stylesheet" href="${assets}site.css">
   ${metrika(site)}
 </head>
@@ -174,7 +175,7 @@ ${hreflangLinks(site, locale, 'home')}
   <a class="skip-link" href="#main">${t.skip}</a>
   <div class="masthead">
     <header class="shell topbar">
-      <a class="brand" href="${home}"><img src="${assets}arni-mark.png" alt="" width="34" height="34"><span>Arni</span></a>
+      <a class="brand" href="${home}"><img src="${assets}arni-star.svg" alt="" width="34" height="34"><span>Arni</span></a>
       <nav class="section-nav" aria-label="${locale === 'en' ? 'Main navigation' : locale === 'kk' ? 'Негізгі навигация' : 'Основная навигация'}">
         <a href="#products">${t.navProducts}</a>
         <a href="#pricing">${t.navPricing}</a>
@@ -200,7 +201,7 @@ ${hreflangLinks(site, locale, 'home')}
       </div>
       <figure class="product-figure">
         <div class="app-window">
-          <div class="app-title"><img src="${assets}arni-mark.png" alt="" width="20" height="20"> Arni Code</div>
+          <div class="app-title"><img src="${assets}arni-star.svg" alt="" width="20" height="20"> Arni Code</div>
           <img class="app-shot" src="${assets}arni-code-start.png" width="850" height="430" alt="${t.shotAlt}">
         </div>
         <figcaption>${t.shotCaption}</figcaption>
@@ -310,7 +311,8 @@ function renderContacts(site, locale) {
   <title>${t.contactsTitle} · Arni</title>
   <link rel="canonical" href="${absPath(site, locale, 'contacts')}">
 ${hreflangLinks(site, locale, 'contacts')}
-  <link rel="icon" href="${assets}arni-mark.png" type="image/png">
+  <link rel="icon" href="${assets}arni-star.svg" type="image/svg+xml">
+  <link rel="alternate icon" href="${assets}arni-mark.png" type="image/png">
   <link rel="stylesheet" href="${assets}site.css">
   ${metrika(site)}
 </head>
@@ -364,7 +366,8 @@ function renderTeam(site, locale) {
   <meta name="description" content="${t.teamPageDescription}">
   <link rel="canonical" href="${absPath(site, locale, 'team')}">
 ${hreflangLinks(site, locale, 'team')}
-  <link rel="icon" href="${assets}arni-mark.png" type="image/png">
+  <link rel="icon" href="${assets}arni-star.svg" type="image/svg+xml">
+  <link rel="alternate icon" href="${assets}arni-mark.png" type="image/png">
   <link rel="stylesheet" href="${assets}site.css">
   ${metrika(site)}
 </head>
@@ -372,7 +375,7 @@ ${hreflangLinks(site, locale, 'team')}
   <a class="skip-link" href="#main">${t.skip}</a>
   <div class="masthead">
     <header class="shell team-topbar">
-      <a class="brand" href="${home}"><img src="${assets}arni-mark.png" alt="" width="34" height="34"><span>Arni</span></a>
+      <a class="brand" href="${home}"><img src="${assets}arni-star.svg" alt="" width="34" height="34"><span>Arni</span></a>
       ${languageNav(site, locale, 'team', t)}
     </header>
   </div>
