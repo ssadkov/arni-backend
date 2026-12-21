@@ -3,6 +3,7 @@ import { BudgetError } from '@/lib/budget';
 import { applyMarkup, markupPercentFor } from '@/lib/billingMarkup';
 import { imageAccess, imageCatalogPublic, offeredImageModels, type PublicImageModel } from '@/lib/imageGeneration';
 import { BACKGROUND_REMOVAL } from '@/lib/imageModels';
+import { LAUNCH_MARKUP_PERCENT } from '@/lib/tariffs';
 import { webJson, webOptions } from '@/lib/webCors';
 import { webUser } from '@/lib/webSession';
 
@@ -16,7 +17,7 @@ export async function GET(req: NextRequest) {
 		const { user } = await webUser(req);
 		const access = await imageAccess(user.id);
 		const catalog = imageCatalogPublic();
-		const models = await Promise.all(offeredImageModels(access).map(model => markImageModel(model)));
+		const models = await Promise.all(offeredImageModels(access).map(model => markImageModel(model, Boolean(access.plan))));
 		const defaultModel = models.find(model => model.id === catalog.default_model) ?? models[0];
 		const { id, name, costMicros } = BACKGROUND_REMOVAL;
 		const editPercent = await markupPercentFor({ source: 'bedrock', model: id, operation: 'image' });
@@ -32,8 +33,10 @@ export async function GET(req: NextRequest) {
 	}
 }
 
-async function markImageModel(model: PublicImageModel): Promise<PublicImageModel> {
-	const percent = await markupPercentFor({ source: model.provider, model: model.id, operation: 'image' });
+async function markImageModel(model: PublicImageModel, hasPlan: boolean): Promise<PublicImageModel> {
+	const percent = hasPlan && model.provider === 'openai'
+		? LAUNCH_MARKUP_PERCENT
+		: await markupPercentFor({ source: model.provider, model: model.id, operation: 'image' });
 	return {
 		...model,
 		costMicros: applyMarkup(model.costMicros, percent),

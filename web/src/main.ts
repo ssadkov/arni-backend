@@ -60,6 +60,7 @@ type ImageGenModel = {
   description: string;
   purpose: 'simple' | 'text';
   costMicros: number;
+  supportsReference?: boolean;
 };
 
 const app = document.querySelector<HTMLDivElement>('#app');
@@ -627,7 +628,7 @@ function renderApp() {
               <button id="send" class="primary send-button" type="submit" aria-label="Отправить">${icon('send')}<span>Отправить</span></button>
             </div>
             <div id="image-gen-picker" class="image-gen-picker" hidden>
-              <p class="image-gen-hint muted">Выберите тип картинки. Цена на кнопке — до отправки. Сервер не подменяет модель сам. У простых картинок описание лучше на английском.</p>
+              <p class="image-gen-hint muted">Выберите модель и проверьте цену. Для референса прикрепите PNG или JPEG через «+» и выберите «Точные картинки».</p>
               <div id="image-gen-options" class="image-gen-options" role="radiogroup" aria-label="Модель изображения"></div>
             </div>
             <p id="status" class="composer-status" role="status" hidden></p>
@@ -706,6 +707,7 @@ function renderApp() {
   document.querySelector('#thread')?.addEventListener('click', event => {
     void copyMessage(event);
     void downloadImage(event);
+    void editImage(event);
   });
   document.querySelector('#remove-background')?.addEventListener('click', () => void removeBackground());
   document.querySelector<HTMLFormElement>('#composer')?.addEventListener('submit', event => {
@@ -727,6 +729,7 @@ function renderApp() {
   document.querySelector('#draw')?.addEventListener('click', () => {
     imageMode = true;
     setToolsOpen(false);
+    setStatus('');
     paintComposer();
     void refreshImageConfig().then(() => {
       if (imageGenEnabled === false) {
@@ -737,6 +740,7 @@ function renderApp() {
   });
   document.querySelector('#image-mode')?.addEventListener('click', () => {
     imageMode = false;
+    setStatus('');
     paintComposer();
     document.querySelector<HTMLTextAreaElement>('#input')?.focus();
   });
@@ -940,24 +944,23 @@ function paintImageGenModels() {
   </button>`).join('');
   options.querySelectorAll<HTMLButtonElement>('[data-image-model]').forEach(button => button.addEventListener('click', () => {
     localStorage.setItem(IMAGE_GEN_MODEL_KEY, button.dataset.imageModel!);
-    paintImageGenModels();
     paintComposer();
   }));
 }
 
 function paintComposer() {
   const input = document.querySelector<HTMLTextAreaElement>('#input')!;
-  input.placeholder = imageMode ? 'Опишите изображение' : 'Напишите сообщение…';
+  input.placeholder = imageMode ? pendingImage ? 'Опишите, что изменить' : 'Опишите изображение' : 'Напишите сообщение…';
   input.style.height = 'auto';
   input.style.height = `${input.scrollHeight}px`;
   input.readOnly = sending || opening;
   document.querySelector<HTMLElement>('#image-mode')!.hidden = !imageMode;
   document.querySelector<HTMLButtonElement>('#image-mode')!.disabled = sending || opening;
-  document.querySelector<HTMLElement>('#attachment')!.hidden = !pendingImage || imageMode;
+  document.querySelector<HTMLElement>('#attachment')!.hidden = !pendingImage;
   document.querySelector<HTMLButtonElement>('#remove-file')!.disabled = sending || opening;
   const backgroundButton = document.querySelector<HTMLButtonElement>('#remove-background')!;
   // Older APIs and failed config requests send no price: no price, no paid button.
-  backgroundButton.hidden = !backgroundRemoval;
+  backgroundButton.hidden = imageMode || !backgroundRemoval;
   backgroundButton.disabled = sending || opening;
   backgroundButton.textContent = backgroundRemoval ? `${backgroundRemoval.name} · ${money(backgroundRemoval.costMicros)}` : '';
   document.querySelector<HTMLButtonElement>('#show-tools')!.disabled = sending || opening;
@@ -967,7 +970,10 @@ function paintComposer() {
   document.querySelector<HTMLButtonElement>('#new-chat')!.disabled = sending || opening;
   document.querySelector<HTMLButtonElement>('#sign-out')!.disabled = sending || opening;
   paintImageGenModels();
-  const imageModelReady = !!selectedImageGenModel() && imageGenEnabled !== false;
+  const imageCard = imageModels.find(item => item.id === selectedImageGenModel());
+  const imageModelReady = !!imageCard && imageGenEnabled !== false && (!pendingImage || imageCard.supportsReference);
+  const canEditImages = imageGenEnabled && imageModels.some(item => item.supportsReference);
+  document.querySelectorAll<HTMLButtonElement>('[data-edit-image]').forEach(button => { button.hidden = !canEditImages; });
   document.querySelector<HTMLButtonElement>('#send')!.disabled = sending || opening || (imageMode
     ? !input.value.trim() || !imageModelReady
     : !selectedModel() || (!input.value.trim() && !pendingImage));
@@ -990,7 +996,11 @@ function paintMessages() {
   thread.innerHTML = messages.map((message, index) => {
     const user = message.role === 'user';
     const author = user ? 'Вы' : 'Arni';
-    const images = message.images.map(image => `<img data-image="${escapeHtml(image.id)}" alt="${user ? 'Прикреплённое изображение' : 'Изображение от Арни'}" />${user ? '' : `<button class="download-image" type="button" data-download="${escapeHtml(image.id)}">Скачать PNG</button>`}`).join('');
+    const images = message.images.map(image => {
+      const id = escapeHtml(image.id);
+      const canEdit = imageGenEnabled && imageModels.some(model => model.supportsReference);
+      return `<img data-image="${id}" alt="${user ? 'Прикреплённое изображение' : 'Изображение от Арни'}" />${user ? '' : `<div class="image-actions"><button type="button" data-download="${id}">Скачать PNG</button><button type="button" data-edit-image="${id}" ${canEdit ? '' : 'hidden'}>Редактировать</button></div>`}`;
+    }).join('');
     const links = message.sources?.filter(hit => /^https?:\/\//i.test(hit.url));
     const sources = links?.length ? `<ol class="sources">${links.map(hit => `<li><a href="${escapeHtml(hit.url)}" target="_blank" rel="noreferrer">${escapeHtml(hit.title)}</a></li>`).join('')}</ol>` : '';
     const copy = message.text ? `<button class="icon-button copy-button" type="button" data-copy-index="${index}" aria-label="Копировать сообщение" title="Копировать сообщение">${icon('copy')}</button>` : '';
@@ -1063,6 +1073,38 @@ async function downloadImage(event: Event) {
     window.setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
   } catch {
     setStatus('Не удалось скачать картинку. Попробуйте ещё раз.', true);
+  }
+}
+
+async function editImage(event: Event) {
+  const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('[data-edit-image]') : null;
+  const id = button?.dataset.editImage;
+  const model = imageModels.find(item => item.supportsReference);
+  if (!button || !id || !imageGenEnabled || !model || sending || opening) {
+    return;
+  }
+  const chatId = activeId;
+  const initialAttachment = pendingImage;
+  button.disabled = true;
+  try {
+    const response = await api(`/api/web/images/${encodeURIComponent(id)}`);
+    if (!response.ok) {
+      throw new Error(await errorMessage(response));
+    }
+    const png = await response.blob();
+    if (activeId !== chatId || pendingImage !== initialAttachment || sending || opening) {
+      return;
+    }
+    imageMode = true;
+    localStorage.setItem(IMAGE_GEN_MODEL_KEY, model.id);
+    showAttachment(new File([png], `arni-${id.slice(0, 8)}.png`, { type: 'image/png' }));
+    document.querySelector<HTMLTextAreaElement>('#input')?.focus();
+  } catch (error) {
+    if (activeId === chatId) {
+      setStatus(error instanceof Error ? error.message : 'Не удалось открыть картинку для редактирования.', true);
+    }
+  } finally {
+    button.disabled = false;
   }
 }
 
@@ -1220,24 +1262,31 @@ function attachFile() {
     setStatus('Выберите PNG или JPEG размером до 2,5 МБ.', true);
     return;
   }
+  showAttachment(file);
+}
+
+function showAttachment(file: File) {
   clearAttachment();
   pendingImage = { file, preview: URL.createObjectURL(file) };
-  imageMode = false;
   document.querySelector<HTMLImageElement>('#file-preview')!.src = pendingImage.preview;
   document.querySelector('#file-name')!.textContent = file.name;
   const model = models.find(item => item.id === selectedModel());
-  setStatus(model && !supportsImage(model) ? 'Чтобы отправить картинку в чат, выберите модель с поддержкой изображений.' : '');
+  setStatus(!imageMode && model && !supportsImage(model) ? 'Чтобы отправить картинку в чат, выберите модель с поддержкой изображений.' : '');
   paintComposer();
+}
+
+function readAttachment(file: File) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('Не удалось прочитать изображение.'));
+    reader.readAsDataURL(file);
+  });
 }
 
 async function uploadImage(image: NonNullable<typeof pendingImage>) {
   if (!image.id) {
-    const dataUrl = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = () => reject(new Error('Не удалось прочитать изображение.'));
-      reader.readAsDataURL(image.file);
-    });
+    const dataUrl = await readAttachment(image.file);
     const response = await api('/api/web/images', { method: 'POST', body: JSON.stringify({ dataUrl }) });
     if (!response.ok) {
       throw new Error(await errorMessage(response));
@@ -1317,13 +1366,13 @@ async function send(draw: boolean) {
     return;
   }
   const text = document.querySelector<HTMLTextAreaElement>('#input')!.value.trim();
-  const image = draw ? null : pendingImage;
+  const image = pendingImage;
   const model = selectedModel();
-  if ((!text && !image) || (!draw && !model)) {
+  if (draw ? !text : !model || (!text && !image)) {
     return;
   }
   const selected = models.find(item => item.id === model);
-  if (image && selected && !supportsImage(selected)) {
+  if (!draw && image && selected && !supportsImage(selected)) {
     setStatus('Для вложения выберите модель с поддержкой изображений.', true);
     return;
   }
@@ -1334,6 +1383,10 @@ async function send(draw: boolean) {
     setStatus(imageGenEnabled === false
       ? 'Генерация изображений пока недоступна для этого аккаунта.'
       : 'Выберите модель изображения.', true);
+    return;
+  }
+  if (draw && image && !imageGenCard?.supportsReference) {
+    setStatus('Для картинки-референса выберите «Точные картинки».', true);
     return;
   }
 
@@ -1347,10 +1400,10 @@ async function send(draw: boolean) {
   let submitted = false;
   try {
     await ensureChat();
-    const imageId = image ? await uploadImage(image) : undefined;
+    const imageId = !draw && image ? await uploadImage(image) : undefined;
     const path = draw ? 'images' : 'messages';
     const payload = draw
-      ? { prompt: text, aspect_ratio: '1:1', model: imageGenModel }
+      ? { prompt: text, aspect_ratio: '1:1', model: imageGenModel, ...(image ? { reference_image: await readAttachment(image.file) } : {}) }
       : { text, model, imageId };
     submitted = true;
     const response = await api(`/api/web/chats/${activeId}/${path}`, {
@@ -1361,8 +1414,8 @@ async function send(draw: boolean) {
       throw new Error(await errorMessage(response));
     }
     document.querySelector<HTMLTextAreaElement>('#input')!.value = '';
+    clearAttachment();
     if (!draw) {
-      clearAttachment();
       if (!response.body) {
         throw new Error('Не удалось получить ответ.');
       }

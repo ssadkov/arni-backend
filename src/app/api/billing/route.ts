@@ -76,7 +76,7 @@ export async function GET(req: NextRequest) {
 			}),
 			prisma.usageLog.findMany({
 				where: { userId: user.id }, orderBy: { createdAt: 'desc' }, take: 30,
-				select: { id: true, model: true, createdAt: true, costMicros: true, providerCostMicros: true, walletMicros: true, promptTokens: true, completionTokens: true },
+				select: { id: true, model: true, createdAt: true, costMicros: true, walletMicros: true, promptTokens: true, completionTokens: true },
 			}),
 			modelsAllowedForUser(user.id),
 			readDeepSeekBonus(user.id),

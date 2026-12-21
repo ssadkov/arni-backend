@@ -331,38 +331,42 @@ export async function generateChatImage(
 	aspectRatio: string,
 	model?: string,
 	quality?: string,
+	referenceImage?: unknown,
 ) {
 	const trimmed = prompt.trim();
 	if (!trimmed || trimmed.length > MESSAGE_LIMIT) {
 		throw new BudgetError('empty_message', 'Опишите картинку.', 400);
 	}
-	await ownChat(userId, chatId);
+	const chat = await ownChat(userId, chatId);
+	const reference = referenceImage == null ? undefined : decodeScreenshot(referenceImage, IMAGE_MAX_BYTES);
+	if (reference) { await assertImageQuota(userId, reference.bytes.length + IMAGE_MAX_BYTES); }
 	const key = crypto.randomUUID().replace(/-/g, '');
 	const generated = await generateImage(userId, key, {
 		prompt: trimmed,
 		aspect_ratio: aspectRatio || '1:1',
 		...(model ? { model } : {}),
 		...(quality ? { quality } : {}),
+		...(reference ? { reference_image: referenceImage } : {}),
 	}, chatId, 'web');
 	const stored = await prisma.mediaGeneration.findFirst({ where: { id: generated.id, userId, status: 'succeeded' } });
 	if (!stored?.image) {
 		throw new BudgetError('image_failed', 'Картинка не сохранилась.', 502);
 	}
-	await assertImageQuota(userId, stored.image.length);
-	const chat = await prisma.webChat.findFirstOrThrow({ where: { id: chatId, userId } });
-	const userMessage = await prisma.webMessage.create({ data: { chatId, role: 'user', text: trimmed } });
-	const assistant = await prisma.webMessage.create({ data: { chatId, role: 'assistant', text: '' } });
-	const image = await prisma.webImage.create({
-		data: {
-			userId,
-			messageId: assistant.id,
-			mediaType: 'image/png',
-			byteSize: stored.image.length,
-			bytes: stored.image,
-		},
+	const png = stored.image;
+	await assertImageQuota(userId, png.length + (reference?.bytes.length ?? 0));
+	return prisma.$transaction(async tx => {
+		const sentAt = new Date();
+		const userMessage = await tx.webMessage.create({ data: { chatId, role: 'user', text: trimmed, createdAt: sentAt } });
+		if (reference) {
+			await tx.webImage.create({
+				data: { userId, messageId: userMessage.id, mediaType: `image/${reference.format}`, byteSize: reference.bytes.length, bytes: reference.bytes },
+			});
+		}
+		const assistant = await tx.webMessage.create({ data: { chatId, role: 'assistant', text: '', createdAt: new Date(sentAt.getTime() + 1) } });
+		const image = await tx.webImage.create({
+			data: { userId, messageId: assistant.id, mediaType: 'image/png', byteSize: png.length, bytes: png },
+		});
+		await tx.webChat.update({ where: { id: chatId }, data: chat.title ? { updatedAt: sentAt } : { title: trimmed.slice(0, 80) } });
+		return { userMessageId: userMessage.id, messageId: assistant.id, imageId: image.id };
 	});
-	if (!chat.title) {
-		await prisma.webChat.update({ where: { id: chatId }, data: { title: trimmed.slice(0, 80) } });
-	}
-	return { userMessageId: userMessage.id, messageId: assistant.id, imageId: image.id };
 }

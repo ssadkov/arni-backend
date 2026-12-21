@@ -16,12 +16,13 @@ import {
 	sunburstSize,
 	type ImageFunding as OfferFunding,
 } from './imageOffers';
-import { openAiImagePng } from './imageOpenai';
+import { openAiImagePng, type OpenAiImageReference } from './imageOpenai';
 import {
 	BACKGROUND_REMOVAL,
 	backgroundRemovalProblem,
 	IMAGE_MODEL,
 	IMAGE_MODELS,
+	IMAGE_MAX_BYTES,
 	IMAGE_PRICE_MICROS,
 	IMAGE_RATIOS,
 	IMAGE_REGION,
@@ -32,6 +33,7 @@ import {
 } from './imageModels';
 import { fitImagePng, isPng } from './imagePng';
 import { client } from './llm/bedrock';
+import { decodeScreenshot } from './llm/vision';
 import { recordModelRequest } from './modelRequests';
 import { readAmazonBonusModelIds } from './amazonBonusModels';
 import { requestClient } from './requestClient';
@@ -51,7 +53,10 @@ export type ImageRequestInput = {
 	aspect_ratio: string;
 	output_format: 'png';
 	quality: ImageQuality | null;
+	reference?: OpenAiImageReference;
 };
+
+export const IMAGE_REQUEST_MAX_BYTES = Math.ceil(IMAGE_MAX_BYTES / 3) * 4 + 50_000;
 
 export type PublicImageModel = {
 	id: string;
@@ -61,6 +66,7 @@ export type PublicImageModel = {
 	purpose: 'simple' | 'text';
 	provider: 'bedrock' | 'openai';
 	costMicros: number;
+	supportsReference?: boolean;
 	qualities?: Array<{ id: ImageQuality; costMicros: number }>;
 };
 
@@ -88,6 +94,7 @@ export function offeredImageModels(input: { paid: boolean; plan: TariffPlan | nu
 		purpose: 'text',
 		provider: 'openai',
 		costMicros: SUNBURST_COST_MICROS.medium,
+		supportsReference: true,
 		qualities,
 	}];
 }
@@ -135,7 +142,11 @@ export function imageRequest(body: unknown): ImageRequestInput {
 			aspect_ratio: String(input.aspect_ratio || '1:1'),
 			output_format: 'png',
 			quality,
+			...(input.reference_image != null ? { reference: decodeScreenshot(input.reference_image, IMAGE_MAX_BYTES) } : {}),
 		};
+	}
+	if (input.reference_image != null) {
+		throw new BudgetError('image_reference_unsupported', 'Для картинки-референса выберите GPT Image Sunburst.', 400);
 	}
 	let card: ImageModelCard;
 	try {
@@ -182,6 +193,7 @@ type ImageJob = {
 	payload: Record<string, string>;
 	funding: OfferFunding;
 	quality?: ImageQuality;
+	reference?: OpenAiImageReference;
 	freeQuota?: { since: Date; limit: number };
 	/** Refuses the request once the feature is known to be on, before any money is reserved. */
 	validate?: () => void;
@@ -192,7 +204,10 @@ export async function generateImage(userId: string, requestKey: string, body: un
 	assertRequestKey(requestKey);
 	const input = imageRequest(body);
 	const access = await imageAccess(userId);
-	const hash = createHash('sha256').update(JSON.stringify(input)).digest('hex');
+	const { reference, ...parameters } = input;
+	const payloadHash = createHash('sha256').update(JSON.stringify(parameters));
+	if (reference) { payloadHash.update(reference.format).update(reference.bytes); }
+	const hash = payloadHash.digest('hex');
 	if (input.model === SUNBURST_MODEL) {
 		const quality = input.quality ?? 'medium';
 		const problem = imageQualityProblem(access.plan, quality);
@@ -214,6 +229,7 @@ export async function generateImage(userId: string, requestKey: string, body: un
 			payload: { prompt: input.prompt, size: sunburstSize(input.aspect_ratio) },
 			funding,
 			quality,
+			reference,
 		}, chatId, reportedClient);
 	}
 	const card = imageModelCard(input.model);
@@ -346,7 +362,7 @@ async function runImageJob(userId: string, requestKey: string, job: ImageJob, ch
 		}
 		if (job.source === 'openai') {
 			dispatched = true;
-			raw = await openAiImagePng({ prompt: job.payload.prompt, quality: job.quality ?? 'medium', size: job.payload.size });
+			raw = await openAiImagePng({ prompt: job.payload.prompt, quality: job.quality ?? 'medium', size: job.payload.size, reference: job.reference });
 		} else {
 			// No SDK retries: an ambiguous timeout can still be a billed invocation.
 			const runtime = client(IMAGE_REGION, 1, process.env.AWS_BEARER_TOKEN_BEDROCK_IMAGES);
@@ -430,9 +446,9 @@ async function runImageJob(userId: string, requestKey: string, job: ImageJob, ch
 		if (status === 429) { throw new BudgetError(code, 'Сервис картинок сейчас занят. Деньги не списаны, повторите через минуту.', 429); }
 		throw new BudgetError(
 			code,
-			status === 403
-				? 'AWS не открыл доступ к модели изображений. Активируйте модель в регионе us-west-2.'
-				: 'Генерация не завершилась. Проверьте журнал расходов перед новым запросом.',
+			status !== 403 ? 'Генерация не завершилась. Проверьте журнал расходов перед новым запросом.'
+				: job.source === 'openai' ? 'OpenAI отклонил доступ к модели изображений.'
+					: 'AWS не открыл доступ к модели изображений. Активируйте модель в регионе us-west-2.',
 			status === 403 ? 403 : 502,
 		);
 	}

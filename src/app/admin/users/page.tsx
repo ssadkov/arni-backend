@@ -51,7 +51,7 @@ export default async function UsersPage() {
       {bonus ? <div className="bg-white rounded-xl border border-gray-100 p-4 space-y-2">
         <h3 className="font-semibold">Бонус DeepSeek</h3>
         <p className="text-sm text-gray-600">Начислено {money(bonus.grantedMicros)} · Потрачено {money(bonus.spentMicros)} · Доступный остаток {money(bonus.remainingMicros)}</p>
-        <p className="text-sm text-gray-600">Использовали {bonus.spendingAccounts} из {bonus.accounts} · Себестоимость бонусной части {money(bonus.providerMicros)}</p>
+        <p className="text-sm text-gray-600">Использовали {bonus.spendingAccounts} из {bonus.accounts}</p>
         <DeepSeekBonusGrant />
       </div> : null}
 
