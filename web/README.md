@@ -2,14 +2,22 @@
 
 Browser client for the account chat. It is deployed separately from the API.
 
-## Coolify
+## `chat.arnion.kz`
 
-- Repository: `arni-backend`
-- Base directory: `web`
-- Build: `npm install && npm run build`
-- Publish directory: `dist`
-- SPA fallback: serve `index.html` for unknown paths
-- Public host: `https://chat.arnion.kz`
+Pushes to `main` that change `web/` run `.github/workflows/deploy-chat-arnion.yml`:
+
+1. `npm ci && npm run build` with `VITE_API_ORIGIN=https://api.arnion.ru`
+2. `rsync` `dist/` to `/var/www/16_arnion/data/www/chat.arnion.kz`
+
+nginx serves `index.html` for unknown paths. The deploy key is limited to that directory. Repository secrets:
+
+- `CHAT_ARNION_SSH_KEY`
+- `CHAT_ARNION_SSH_HOST`
+- `CHAT_ARNION_SSH_USER`
+
+Manual run: Actions → Deploy chat.arnion.kz → Run workflow.
+
+Public host: `https://chat.arnion.kz`
 
 Build-time variable:
 

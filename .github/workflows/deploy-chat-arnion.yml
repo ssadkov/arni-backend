@@ -1,0 +1,68 @@
+name: Deploy chat.arnion.kz
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'web/**'
+      - '.github/workflows/deploy-chat-arnion.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-chat-arnion
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Build chat
+        env:
+          VITE_API_ORIGIN: https://api.arnion.ru
+        run: npm run build
+
+      - name: Check build
+        working-directory: .
+        run: |
+          test -f web/dist/index.html
+          grep -q '/assets/' web/dist/index.html
+          grep -R -q 'https://api.arnion.ru' web/dist/assets
+
+      - name: Deploy to chat.arnion.kz
+        working-directory: .
+        env:
+          SSH_KEY: ${{ secrets.CHAT_ARNION_SSH_KEY }}
+          SSH_HOST: ${{ secrets.CHAT_ARNION_SSH_HOST }}
+          SSH_USER: ${{ secrets.CHAT_ARNION_SSH_USER }}
+        run: |
+          set -euo pipefail
+          test -n "$SSH_KEY"
+          test -n "$SSH_HOST"
+          test -n "$SSH_USER"
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -T 15 -t ed25519 "$SSH_HOST" >> ~/.ssh/known_hosts
+          rsync -az --delete \
+            --exclude '.well-known/' \
+            -e "ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes" \
+            web/dist/ "${SSH_USER}@${SSH_HOST}:"
+          curl -fsS https://chat.arnion.kz/ | grep -q '/assets/'
+          curl -fsS https://chat.arnion.kz/healthz | grep -q '^ok'
+          curl -fsS -o /dev/null -w '%{http_code}' https://chat.arnion.kz/plan | grep -q 200
