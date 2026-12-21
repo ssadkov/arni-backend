@@ -379,7 +379,7 @@ const GOOGLE_ICON = '<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA
 
 function renderGate(message: string) {
   app!.innerHTML = `<main class="gate"><section class="gate-card">
-    <h1>Arni</h1>
+    <h1><img class="logo gate-logo" src="/arni-logo.png" alt="Arni" width="520" height="199" /></h1>
     <p>Чат с памятью, картинками и поиском. Вход тот же, что в редакторе.</p>
     ${message ? `<p class="error">${escapeHtml(message)}</p>` : ''}
     <div class="actions">
@@ -398,35 +398,20 @@ function limitsHtml() {
   const plan = account.tariffPlan;
   const planActive = isPlanActive(plan);
   if (!budget && !plan) {
-    return `<div><strong>${escapeHtml(account.email)}</strong><dl><div><dt>Бесплатные шаги</dt><dd>${account.freeSteps.remaining} из ${account.freeSteps.limit}</dd></div></dl></div>`;
+    return `<div><dl><div><dt>Бесплатные шаги</dt><dd>${account.freeSteps.remaining} из ${account.freeSteps.limit}</dd></div></dl></div>`;
   }
   const formatDate = (iso: string | null) => iso ? new Date(iso).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Qyzylorda' }) : '—';
   const remainingPct = (used: number, limit: number) => limit > 0 ? Math.max(0, Math.min(100, Math.round((limit - used) / limit * 100))) : 0;
-  const barHtml = (pct: number) => {
-    const cls = pct <= 0 ? ' is-exhausted' : pct <= 20 ? ' is-warning' : '';
-    return `<div class="plan-progress limits-bar"><div class="plan-progress-fill${cls}" style="width:${pct}%"></div></div>`;
-  };
-  const windowLine = (title: string, window: BudgetWindow) => {
-    if (!planActive) {
-      return `<div><dt>${title}</dt><dd>${money(window.usedMicros)} / ${money(window.limitMicros)} · ${window.requests}/${window.requestLimit}</dd></div>`;
-    }
-    const pct = remainingPct(window.usedMicros, window.limitMicros);
-    return `<div><dt>${title}</dt><dd>осталось ${pct}%${barHtml(pct)}</dd></div>`;
-  };
+  if (planActive && plan) {
+    return planCardsHtml(plan, budget ?? null, formatDate, remainingPct);
+  }
+  const windowLine = (title: string, window: BudgetWindow) =>
+    `<div><dt>${title}</dt><dd>${money(window.usedMicros)} / ${money(window.limitMicros)} · ${window.requests}/${window.requestLimit}</dd></div>`;
   const state = budget && !budget.enabled ? '<p class="error">Доступ приостановлен.</p>'
     : budget && budget.expired ? '<p class="error">Срок основного доступа истёк.</p>' : '';
   const term = !budget ? '' : new Date(budget.validUntil).getUTCFullYear() >= 2099 ? 'без срока' : `до ${escapeHtml(budget.validUntil.slice(0, 10))}`;
-  const planPct = planActive && plan ? planRemainingPercent(plan) : 0;
-  const amazonPct = planActive && plan && (plan.amazonGrantedMicros ?? 0) > 0
-    ? Math.max(0, Math.min(100, Math.round(plan.amazonLeftMicros / plan.amazonGrantedMicros! * 100)))
-    : null;
-  const amazonText = planActive && plan && plan.amazonLeftMicros > 0
-    ? (amazonPct !== null ? `осталось ${amazonPct}%${barHtml(amazonPct)}` : money(plan.amazonLeftMicros))
-    : '';
-  return `<div><strong>${escapeHtml(account.email)}</strong>${state}<dl>
-    ${plan ? `<div><dt>Тариф</dt><dd>${planActive ? `«${escapeHtml(plan.title)}» до ${escapeHtml(formatDate(plan.paidUntil))}` : `«${escapeHtml(plan.title)}» закончился ${escapeHtml(formatDate(plan.paidUntil))}`}</dd></div>` : ''}
-    ${planActive && plan ? `<div><dt>Лимит на 30 дней</dt><dd>осталось ${planPct}% · до ${escapeHtml(formatDate(plan.periodEndsAt))}${barHtml(planPct)}</dd></div>` : ''}
-    ${amazonText ? `<div><dt>Бонус Amazon (бесплатно)</dt><dd>${amazonText}</dd></div>` : ''}
+  return `<div>${state}<dl>
+    ${plan ? `<div><dt>Тариф</dt><dd>«${escapeHtml(plan.title)}» закончился ${escapeHtml(formatDate(plan.paidUntil))}</dd></div>` : ''}
     ${budget && (!plan || budget.balanceMicros > 0) ? `<div><dt>${plan ? 'Доп. баланс' : 'Бюджет'}</dt><dd>${money(Math.max(0, budget.balanceMicros))} ${term}</dd></div>` : ''}
     ${budget?.bonus ? `<div><dt>Бонус DeepSeek</dt><dd>${escapeHtml(bonusSummary())}</dd></div>` : ''}
     ${budget?.bonus && activeBonus(budget.bonus) && budget.enabled
@@ -434,6 +419,82 @@ function limitsHtml() {
          <div><dt>Оплата DeepSeek</dt><dd>Сначала из бонуса, затем из основного баланса</dd></div>` : ''}
     ${budget && budget.limitsEnabled !== false ? `${windowLine('5 часов', budget.fiveHour)}${windowLine('7 дней', budget.weekly)}` : ''}
   </dl></div>`;
+}
+
+type QuotaLevel = 'ok' | 'bonus' | 'warning' | 'exhausted';
+
+function quotaLevel(pct: number, fine: QuotaLevel = 'ok'): QuotaLevel {
+  return pct <= 0 ? 'exhausted' : pct <= 20 ? 'warning' : fine;
+}
+
+function quotaBar(pct: number, level: QuotaLevel) {
+  return `<div class="quota-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><div class="quota-fill is-${level}" style="width:${pct}%"></div></div>`;
+}
+
+// Same cards as Arni Lite 0.1.12: main 30-day limit, Amazon bonus, current short-term windows.
+function planCardsHtml(
+  plan: CurrentPlan,
+  budget: Account['budget'] | null,
+  formatDate: (iso: string | null) => string,
+  remainingPct: (used: number, limit: number) => number,
+) {
+  const shortDate = (iso: string) => new Date(iso).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Qyzylorda' });
+  const resetTime = (iso: string) => new Date(iso).toLocaleString('ru-RU', { weekday: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Qyzylorda' });
+  const periodPct = planRemainingPercent(plan);
+  const periodMeta = [
+    plan.periodEndsAt ? `Обновится ${formatDate(plan.periodEndsAt)}` : '',
+    budget && budget.balanceMicros > 0 ? `Доп. баланс (докупка): ${money(budget.balanceMicros)}` : '',
+  ].filter(Boolean).map(line => `<p class="quota-meta">${escapeHtml(line)}</p>`).join('');
+
+  let amazon = '';
+  if (plan.amazonLeftMicros > 0) {
+    const granted = plan.amazonGrantedMicros ?? 0;
+    const pct = granted > 0 ? Math.max(0, Math.min(100, Math.round(plan.amazonLeftMicros / granted * 100))) : null;
+    amazon = `<section class="quota-card is-bonus">
+      <div class="quota-head"><span>Бонус Amazon <span class="quota-chip">Бесплатно</span></span><strong>${pct !== null ? `${pct}%` : money(plan.amazonLeftMicros)}</strong></div>
+      ${pct !== null ? quotaBar(pct, quotaLevel(pct, 'bonus')) : ''}
+      <p class="quota-meta">Списывается первым на моделях Amazon</p>
+    </section>`;
+  }
+
+  const deepseek = budget?.bonus && activeBonus(budget.bonus) && budget.enabled
+    ? `<section class="quota-card">
+        <div class="quota-head"><span>Бонус DeepSeek</span></div>
+        <p class="quota-meta">${escapeHtml(bonusSummary())}</p>
+        <p class="quota-meta">Доступно: ${money(budget.bonus.fiveHour.remainingMicros)} на 5 ч · ${money(budget.bonus.weekly.remainingMicros)} на неделю</p>
+      </section>`
+    : '';
+
+  const windowRow = (title: string, window: BudgetWindow) => {
+    const pct = remainingPct(window.usedMicros, window.limitMicros);
+    const meta = window.resetsAt ? `сброс ${resetTime(window.resetsAt)}` : 'начнётся с первого запроса';
+    return `<div class="quota-row">
+      <div class="quota-head"><span>${title}</span><strong>${pct}%</strong></div>
+      ${quotaBar(pct, quotaLevel(pct))}
+      <p class="quota-meta">${escapeHtml(meta)}</p>
+    </div>`;
+  };
+  const windows = budget && budget.limitsEnabled !== false
+    ? `<section class="quota-card">
+        <h3 class="quota-title">Текущие лимиты</h3>
+        ${windowRow('5 часов', budget.fiveHour)}${windowRow('Неделя', budget.weekly)}
+      </section>`
+    : '';
+
+  const access = budget && (budget.expired || !budget.enabled)
+    ? `<p class="plan-access">Доступ к платным моделям: ${budget.expired ? 'срок истёк' : 'приостановлен'}</p>`
+    : '';
+  const steps = account ? `<p class="quota-meta plan-steps">Бесплатные шаги: ${account.freeSteps.remaining} из ${account.freeSteps.limit}</p>` : '';
+
+  return `<div class="plan-summary">
+    <div class="plan-header"><strong>Тариф «${escapeHtml(plan.title)}»</strong>${plan.paidUntil ? `<span>до ${escapeHtml(shortDate(plan.paidUntil))}</span>` : ''}</div>
+    <section class="quota-card">
+      <div class="quota-head"><span>Основной лимит · 30 дней</span><strong>${periodPct}%</strong></div>
+      ${quotaBar(periodPct, quotaLevel(periodPct))}
+      ${periodMeta}
+    </section>
+    ${amazon}${deepseek}${windows}${access}${steps}
+  </div>`;
 }
 
 function activeBonus(bonus: Bonus) {
@@ -509,7 +570,7 @@ function renderApp() {
     <div class="workspace">
       <aside class="sidebar" id="sidebar">
         <div class="sidebar-header">
-          <strong class="brand">arni</strong>
+          <strong class="brand"><img class="logo" src="/arni-logo.png" alt="Arni" width="520" height="199" /></strong>
           <button id="hide-chats" class="icon-button menu" type="button" aria-label="Закрыть список чатов">${icon('close')}</button>
         </div>
         <button id="new-chat" class="primary new-chat" type="button">${icon('compose')} Новый чат</button>
@@ -591,15 +652,18 @@ function renderApp() {
       </div>
       <div class="account-content">
         <div class="limits" id="limits">${limitsHtml()}</div>
-        <div class="billing-links">
-          <button id="show-plan" type="button" class="primary">Тариф</button>
+        <div class="account-actions">
+          <button id="show-plan" type="button" class="accent">Тариф</button>
           <button id="show-topup" type="button"${canShowTopUp(account?.plansOpen, account?.tariffPlan) ? '' : ' hidden'}>Пополнить</button>
-          <button id="show-payments" type="button">Пополнения</button>
           <button id="show-expenses" type="button">Расходы</button>
-          <button id="show-tariffs" type="button">Цены моделей</button>
         </div>
-        <div class="actions">
+        <div class="account-links">
+          <button id="show-payments" type="button">Пополнения</button>
+          <button id="show-tariffs" type="button">Цены моделей</button>
           <button id="show-memory" type="button">Память</button>
+        </div>
+        <div class="account-footer">
+          <span class="account-email">${escapeHtml(account?.email || '')}</span>
           <button id="sign-out" type="button">Выйти</button>
         </div>
       </div>
