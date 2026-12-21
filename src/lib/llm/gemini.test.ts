@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { completeWithGemini, geminiBody, geminiModels, geminiPickerAllowed, geminiPickerCatalog, parseGeminiPickerId, withToolCallIndexes } from './gemini.ts';
+import { completeWithGemini, geminiBody, geminiModels, geminiPickerAllowed, geminiPickerCatalog, parseGeminiPickerId, normalizeGeminiToolStream } from './gemini.ts';
 
 async function read(stream: ReadableStream<Uint8Array>) {
 	return new Response(stream).text();
@@ -20,22 +20,27 @@ test('Gemini body keeps only supported fields and marks foreign tool calls', () 
 	});
 });
 
-test('streamed tool calls get running indexes and other events pass through', async () => {
+test('streamed tool calls get indexes and tool finish reasons while text and length finishes pass through', async () => {
 	const event = (data: unknown) => `data: ${typeof data === 'string' ? data : JSON.stringify(data)}\n\n`;
 	const input = event({ choices: [{ delta: { content: 'hi' } }] })
 		+ event({ choices: [{ delta: { tool_calls: [{ id: '1', function: { name: 'a' } }, { id: '2', function: { name: 'b' } }] } }] })
-		+ event({ choices: [{ delta: { tool_calls: [{ id: '3', index: 7 }] } }] }) + event('[DONE]');
+		+ event({ choices: [{ delta: { tool_calls: [{ id: '3', index: 7 }] } }] })
+		+ event({ choices: [{ index: 1, finish_reason: 'stop' }, { index: 0, finish_reason: 'stop' }] })
+		+ event({ choices: [{ index: 0, finish_reason: 'length' }] })
+		+ event('[DONE]');
 	// Split mid-event to prove buffering across network packets.
 	const cut = 40;
 	const source = new ReadableStream<Uint8Array>({ start(controller) {
 		const bytes = new TextEncoder().encode(input);
 		controller.enqueue(bytes.slice(0, cut)); controller.enqueue(bytes.slice(cut)); controller.close();
 	} });
-	const output = (await read(withToolCallIndexes(source))).split('\n\n').filter(Boolean).map(line => line.startsWith('data: [DONE]') ? line : JSON.parse(line.slice(6)));
+	const output = (await read(normalizeGeminiToolStream(source))).split('\n\n').filter(Boolean).map(line => line.startsWith('data: [DONE]') ? line : JSON.parse(line.slice(6)));
 	assert.deepStrictEqual(output, [
 		{ choices: [{ delta: { content: 'hi' } }] },
 		{ choices: [{ delta: { tool_calls: [{ id: '1', function: { name: 'a' }, index: 0 }, { id: '2', function: { name: 'b' }, index: 1 }] } }] },
 		{ choices: [{ delta: { tool_calls: [{ id: '3', index: 7 }] } }] },
+		{ choices: [{ index: 1, finish_reason: 'stop' }, { index: 0, finish_reason: 'tool_calls' }] },
+		{ choices: [{ index: 0, finish_reason: 'length' }] },
 		'data: [DONE]',
 	]);
 });
