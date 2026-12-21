@@ -43,6 +43,8 @@ model User {
   telegramLinks     TelegramLink[]
   telegramBindings  TelegramBinding[]
   telegramDeliveries TelegramDelivery[]
+
+  @@index([createdAt])
 }
 
 model Identity {
@@ -123,6 +125,7 @@ model UsageLog {
   chatId String?
 
   @@index([userId, chatId])
+  @@index([createdAt])
 
 }
 
@@ -228,6 +231,7 @@ model BudgetReservation {
   createdAt       DateTime @default(now())
   budget          AccountBudget @relation(fields: [userId], references: [userId], onDelete: Cascade)
   @@index([userId, status])
+  @@index([status, createdAt])
   cacheReadTokens Int @default(0)
   cacheWriteTokens Int @default(0)
   cacheReadPerMillion Float?
@@ -305,6 +309,7 @@ model PaymentNotice {
   updatedAt      DateTime @updatedAt
 
   @@index([userId, createdAt])
+  @@index([createdAt])
 }
 
 // Личное исключение. enabled=true открывает модель даже если она выключена для всех.
