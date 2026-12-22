@@ -251,7 +251,7 @@ async function main() {
 		Module._load = function (name, parent, ...rest) {
 			if (name === '@/lib/jwt') { return { decryptJWT: async () => ({ userId }) }; }
 			if (name === 'next/server') { return { ...originalLoad.call(this, name, parent, ...rest), after: () => {} }; }
-			if (name === '@/lib/openRouterStatus') { return { routeFreeModel: async model => ({ model }), rememberUnavailable: () => {}, rememberRejected: () => {}, isModelAccessDenied: () => false }; }
+			if (name === '@/lib/openRouterStatus') { return { routeFreeModel: async model => ({ model }), rememberUnavailable: () => {}, rememberRejected: () => {}, isModelAccessDenied: () => false, isRetryableFreeModelFailure: async response => [429, 502, 503].includes(response.status) }; }
 			if (name === '@/lib/llm/bedrock' || name === '@/lib/llm/openrouter') {
 				const complete = async () => {
 					calls++;
@@ -348,7 +348,7 @@ async function main() {
 		Module._load = function (name, parent, ...rest) {
 			if (name === '@/lib/jwt') { return { decryptJWT: async () => ({ userId }) }; }
 			if (name === 'next/server') { return { ...originalLoad.call(this, name, parent, ...rest), after: () => {} }; }
-			if (name === '@/lib/openRouterStatus') { return { routeFreeModel: async model => ({ model }), rememberUnavailable: () => {}, rememberRejected: () => {}, isModelAccessDenied: () => false }; }
+			if (name === '@/lib/openRouterStatus') { return { routeFreeModel: async model => ({ model }), rememberUnavailable: () => {}, rememberRejected: () => {}, isModelAccessDenied: () => false, isRetryableFreeModelFailure: async response => [429, 502, 503].includes(response.status) }; }
 			if (name === '@/lib/llm/openrouter') { return { completeWithOpenRouter: async () => {
 				calls++;
 				if (mode === 'error') { return new Response('refused', { status: 429 }); }
@@ -902,6 +902,82 @@ async function main() {
 		});
 	});
 
+	await check('free Bedrock steps are free for the user, stay under every cap and fall back to a free model', async () => {
+		const { FREE_BEDROCK_PICKER_ID: PICK, freeBedrockConfig, reserveFreeBedrock } = require('../src/lib/freeBedrock.ts');
+		assert.equal(freeBedrockConfig({}), null);
+		assert.deepEqual(freeBedrockConfig({ FREE_BEDROCK_ENABLED: 'true', FREE_BEDROCK_ALL_DAY_USD: 'oops' }).limits,
+			{ stepsPerDay: 20, userDayMicros: 150_000, userMonthMicros: 1_250_000, allDayMicros: 4_000_000, allTimeMicros: 240_000_000 });
+		const model = 'qwen.qwen3-next-80b-a3b';
+		await prisma.bedrockModel.upsert({ where: { id: model }, update: { inputPerMillion: 0.14, outputPerMillion: 1.2 }, create: { id: model, name: 'Qwen3 Next', inputPerMillion: 0.14, outputPerMillion: 1.2, enabled: false } });
+		const make = name => prisma.user.create({ data: { email: `gift-${name}@billing-test.invalid`, tokenBalance: 0 } });
+		const [user, crowd, racer] = await Promise.all([make('user'), make('crowd'), make('racer')]);
+		const set = values => Object.assign(process.env, { FREE_BEDROCK_ENABLED: 'true', FREE_BEDROCK_STEPS_PER_DAY: '20', FREE_BEDROCK_ALL_DAY_USD: '4', FREE_BEDROCK_ALL_TIME_USD: '240', ...values });
+		const booked = userId => prisma.usageLog.count({ where: { userId, requestedModel: PICK, source: 'bedrock' } });
+		const steps = async id => (await prisma.user.findUniqueOrThrow({ where: { id } })).freeStepsTotal;
+
+		const originalLoad = Module._load;
+		const sent = [];
+		let mode = 'ok';
+		const file = require.resolve('../src/app/api/chat/completions/route.ts');
+		delete require.cache[file];
+		const answer = source => async (body, forced) => {
+			sent.push([source, source === 'bedrock' ? forced : body.model]);
+			if (mode === 'refused') { return Response.json({ error: 'busy' }, { status: 429 }); }
+			return Response.json({ choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: 10_000, completion_tokens: 100 } });
+		};
+		Module._load = function (name, parent, ...rest) {
+			if (name === 'next/server') { return { ...originalLoad.call(this, name, parent, ...rest), after: task => task() }; }
+			if (name === '@/lib/llm/bedrock') { return { completeWithBedrock: answer('bedrock') }; }
+			if (name === '@/lib/llm/openrouter') { return { completeWithOpenRouter: answer('openrouter') }; }
+			return originalLoad.call(this, name, parent, ...rest);
+		};
+		let chat;
+		try { chat = require(file).POST; } finally { Module._load = originalLoad; }
+		const headersFor = async id => ({ Authorization: `Bearer ${await encryptJWT({ userId: id })}`, 'Content-Type': 'application/json' });
+		const ask = async (id, content = 'gift') => {
+			const response = await chat(new NextRequest('http://localhost/api/chat/completions', { method: 'POST', headers: await headersFor(id),
+				body: JSON.stringify({ model: PICK, messages: [{ role: 'user', content }], stream: false }) }));
+			await response.text();
+			return [response.status, sent.at(-1)[0], response.headers.get('X-Arni-Routed-From')];
+		};
+		const listed = async id => (await (await getModels(new NextRequest('http://localhost/api/models', { headers: await headersFor(id) }))).json()).data.find(row => row.id === PICK);
+		try {
+			assert.equal(await listed(user.id), undefined);
+			assert.deepEqual(await ask(user.id), [200, 'openrouter', PICK], 'switched off: a free model answers');
+			set({});
+			const row = await listed(user.id);
+			assert.deepEqual([row.arni_free, row.arni_default, row.pricing.prompt, row.architecture.input_modalities], [true, false, '0', ['text']]);
+
+			assert.deepEqual(await ask(user.id), [200, 'bedrock', null]);
+			assert.equal(sent.at(-1)[1], model);
+			const log = await prisma.usageLog.findFirstOrThrow({ where: { userId: user.id, requestedModel: PICK, source: 'bedrock' } });
+			assert.deepEqual([log.costMicros, log.providerCostMicros, log.accounting, log.promptTokens], [0, 1521, 'reported', 10_000]);
+			assert.deepEqual([await steps(user.id), (await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).tokenBalance], [2, 0]);
+
+			mode = 'refused';
+			assert.equal((await ask(user.id))[0], 429);
+			mode = 'ok';
+			assert.deepEqual([await booked(user.id), await steps(user.id)], [1, 2], 'a refused step is not counted');
+
+			const image = [{ type: 'text', text: 'look' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==' } }];
+			assert.deepEqual(await ask(user.id, image), [200, 'openrouter', PICK], 'the model reads text only');
+
+			set({ FREE_BEDROCK_STEPS_PER_DAY: '2' });
+			assert.deepEqual([await ask(user.id), await ask(user.id)], [[200, 'bedrock', null], [200, 'openrouter', PICK]]);
+
+			// Parallel requests share one lock: exactly as many as the cap allows get in.
+			const race = (id, limit) => { set(limit); return Promise.all(Array.from({ length: 8 }, () => reserveFreeBedrock({ userId: id, requestId: randomUUID(), bytes: 300 }))).then(all => all.filter(Boolean).length); };
+			assert.equal(await race(racer.id, { FREE_BEDROCK_STEPS_PER_DAY: '3' }), 3);
+			const spent = (await prisma.usageLog.aggregate({ _sum: { providerCostMicros: true }, where: { requestedModel: PICK, source: 'bedrock' } }))._sum.providerCostMicros;
+			for (const name of ['FREE_BEDROCK_ALL_DAY_USD', 'FREE_BEDROCK_ALL_TIME_USD']) {
+				await prisma.usageLog.deleteMany({ where: { userId: crowd.id } });
+				// Each booked step is estimated at about 1 214 micro-dollars, so two fit under the shared cap.
+				assert.equal(await race(crowd.id, { [name]: String((spent + 2.5 * 1214) / 1_000_000) }), 2, name);
+			}
+		} finally {
+			for (const key of Object.keys(process.env).filter(name => name.startsWith('FREE_BEDROCK_'))) { delete process.env[key]; }
+		}
+	});
 	console.log(`${passed} billing checks passed on disposable PostgreSQL.`);
 }
 main().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => prisma.$disconnect());

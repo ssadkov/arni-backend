@@ -15,8 +15,11 @@ export type RouterModel = {
 let cached: { until: number; models: RouterModel[] } | undefined;
 const modelsUrl = 'https://openrouter.ai/api/v1/models';
 
-/** Listed by OpenRouter, but refused for this app: 502 "only available on agentic harnesses" (2026-10-30). */
-const UNUSABLE_MODELS = new Set(['thinkingmachines/inkling:free']);
+/**
+ * Listed by OpenRouter, but refused for this app. Inkling: 502 "only available on agentic harnesses" (2026-10-30).
+ * ToolCall Fast: 404 on every request, 351 of them from 2026-12-15 to 2026-12-22.
+ */
+const UNUSABLE_MODELS = new Set(['thinkingmachines/inkling:free', 'scaledown/toolcall-fast:free']);
 
 async function fetchRouterModels(url: string): Promise<RouterModel[]> {
 	const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(12_000) });
