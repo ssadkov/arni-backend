@@ -102,19 +102,19 @@
       },
       "features": {
         "ru": [
-          "Всё из «Старта», плюс Claude Sonnet 5.5 и Kimi K2.5",
+          "Всё из «Старта», плюс Claude Sonnet 5.5, GPT-6.2 Sol и Kimi K2.5",
           "Каждые 30 дней 2 990 ₽ на запросы к моделям тарифа",
           "Картинки в высоком и максимальном качестве",
           "Бонус Amazon 1 495 ₽ на модели AWS Bedrock и картинки"
         ],
         "kk": [
-          "«Старттағы» барлығы, қосымша Claude Sonnet 5.5 және Kimi K2.5",
+          "«Старттағы» барлығы, қосымша Claude Sonnet 5.5, GPT-6.2 Sol және Kimi K2.5",
           "Әр 30 күн сайын тариф модельдеріне 2 990 ₽",
           "Жоғары және ең жоғары сападағы суреттер",
           "AWS Bedrock модельдері мен суреттерге Amazon бонусы 1 495 ₽"
         ],
         "en": [
-          "Everything in Start, plus Claude Sonnet 5.5 and Kimi K2.5",
+          "Everything in Start, plus Claude Sonnet 5.5, GPT-6.2 Sol and Kimi K2.5",
           "2,990 ₽ for model requests every 30 days",
           "High and maximum quality images",
           "1,495 ₽ Amazon bonus for AWS Bedrock models and images"

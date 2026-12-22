@@ -64,6 +64,8 @@ export async function budgetPrice(body: BudgetBody, source: string, model: strin
 	} else if (!isFreeRouterId(model)) {
 		const row = await routerModel(model);
 		contextWindow = routerContextWindow(row) ?? contextWindow;
+		// GPT-6 and Claude 5.5 take no temperature, and require_parameters would then refuse every provider.
+		if (!row.supported_parameters?.includes('temperature')) { body.temperature = undefined; }
 		const price = row.pricing;
 		if (!price || price.prompt == null || price.completion == null || Number(price.request || 0) !== 0) {
 			throw new BudgetError('pricing_unavailable', 'Модель не имеет поддерживаемого тарифа за токены.', 503);
