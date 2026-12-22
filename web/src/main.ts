@@ -940,7 +940,7 @@ function paintModels() {
   list.innerHTML = groups.filter(group => group.models.length).map(group => `<section class="model-group">
     <h3>${group.title}</h3>
     ${group.models.map(model => `<button type="button" class="model-option" data-model="${escapeHtml(model.id)}" aria-pressed="${model.id === current}">
-      <span><strong>${escapeHtml(modelName(model))}</strong><small>${escapeHtml(model.arni_provider === 'bedrock' ? 'Amazon Bedrock' : model.arni_provider === 'openrouter' ? 'OpenRouter' : model.id)}${supportsImage(model) ? ' · Изображения' : ''}${model.arni_bonus?.kind === 'prize' ? ' · Приз конкурса' : model.arni_bonus?.kind === 'amazon' ? ' · Бонус Amazon' : showBonus && bonus.models.includes(model.id) ? ' · Бонус' : ''}</small></span>
+      <span><strong>${escapeHtml(modelName(model))}</strong><small>${escapeHtml(model.arni_provider === 'bedrock' ? 'Amazon Bedrock' : model.arni_provider === 'openrouter' ? 'OpenRouter' : model.arni_provider === 'near' ? 'NEAR AI' : model.id)}${supportsImage(model) ? ' · Изображения' : ''}${model.arni_bonus?.kind === 'prize' ? ' · Приз конкурса' : model.arni_bonus?.kind === 'amazon' ? ' · Бонус Amazon' : showBonus && bonus.models.includes(model.id) ? ' · Бонус' : ''}</small></span>
       ${model.id === current ? icon('check') : ''}
     </button>`).join('')}
   </section>`).join('');

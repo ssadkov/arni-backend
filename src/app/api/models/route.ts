@@ -10,6 +10,7 @@ import { billingRates } from '@/lib/billingCurrency';
 import { markedPerMillion, markupTable, percentFromTable } from '@/lib/billingMarkup';
 import { geminiPickerAllowed, geminiPickerCatalog } from '@/lib/llm/gemini';
 import { paidDeepSeekRow, TRIAL_MAX_OUTPUT_TOKENS, trialAllowed, trialCatalogRow } from '@/lib/llm/trialModel';
+import { nearAllowed, nearCatalog, nearPickerRow } from '@/lib/llm/near';
 import { readAmazonBonusModelIds } from '@/lib/amazonBonusModels';
 import { readContestPrize } from '@/lib/contestPrize';
 import { readDeepSeekBonus } from '@/lib/deepSeekBonus';
@@ -32,6 +33,7 @@ export async function GET(req: NextRequest) {
 		let managed = false;
 		let bedrock: Record<string, unknown>[] = [];
 		let gemini: Record<string, unknown>[] = [];
+		let near: Record<string, unknown>[] = [];
 		let trial = false;
 		let bonus: { balanceMicros: number; expiresAt: string; kind?: 'deepseek' | 'amazon' } | null = null;
 		let amazonBonus: { balanceMicros: number; grantedMicros: number; expiresAt: string; kind: 'amazon' | 'prize' } | null = null;
@@ -50,6 +52,9 @@ export async function GET(req: NextRequest) {
 			// Paid DeepSeek test for named accounts only (DEEPSEEK_TRIAL_EMAILS).
 			trial = trialAllowed(user.email);
 			markups = managed || trial ? await markupTable() : markups;
+			if (managed && nearAllowed(user.email)) {
+				near = (await nearCatalog()).map(row => nearPickerRow(row, percentFromTable(markups, { source: 'near', model: row.id })));
+			}
 			if (managed) {
 				const now = new Date();
 				const [wallet, planAmazonWallet, prizeWallet] = await Promise.all([
@@ -139,7 +144,7 @@ export async function GET(req: NextRequest) {
 			name: `${paidRow.name} · бонус $${(bonus.balanceMicros / 1_000_000).toFixed(2)} до ${new Date(bonus.expiresAt).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', timeZone: 'Asia/Almaty' })}`,
 			arni_bonus: bonus,
 		} : paidRow;
-		return NextResponse.json({ arni_managed: managed, billingRates: rates, data: [...(trialRow ? [trialRow] : []), ...(bonusRow ? [bonusRow] : []), ...planRows, ...bedrock, ...models, ...gemini] }, {
+		return NextResponse.json({ arni_managed: managed, billingRates: rates, data: [...(trialRow ? [trialRow] : []), ...(bonusRow ? [bonusRow] : []), ...planRows, ...bedrock, ...near, ...models, ...gemini] }, {
 			headers: { 'Cache-Control': auth ? 'private, no-store' : 'public, s-maxage=60, stale-while-revalidate=300', ...webCorsHeaders(req) },
 		});
 	} catch (error) {

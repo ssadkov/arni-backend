@@ -7,6 +7,7 @@ import { countBedrockInput } from './llm/bedrock';
 import { isFreeRouterId } from './llm/freeModels.js';
 import { routerModel, routerCacheMode, type RouterModel } from './llm/openRouterCatalog';
 import { isDeepSeekPick, PAID_DEEPSEEK_MODEL, TRIAL_MAX_OUTPUT_TOKENS, trialProvider } from './llm/trialModel';
+import { nearCatalog, nearModel } from './llm/near';
 import { pruneScreenshots } from './llm/screenshotHistory';
 
 export type BudgetBody = {
@@ -34,9 +35,10 @@ export function managedBody(body: BudgetBody, allowImages = false): BudgetBody {
 	// Free models cost nothing per token, and long reasoning must not end before the tool call.
 	const model = typeof body.model === 'string' ? body.model : '';
 	// DeepSeek thinks before it acts; 16K ran out before the tool call (2026-11-20).
-	const outputLimit = isDeepSeekPick(model) ? TRIAL_MAX_OUTPUT_TOKENS : isFreeRouterId(model) ? FREE_MAX_OUTPUT_TOKENS : managedOutputLimit(model);
+	const near = nearModel(model);
+	const outputLimit = near ? near.maxOutputTokens : isDeepSeekPick(model) ? TRIAL_MAX_OUTPUT_TOKENS : isFreeRouterId(model) ? FREE_MAX_OUTPUT_TOKENS : managedOutputLimit(model);
 	// DeepSeek ignores the client's limit: Arni Lite always asks for 4096, and reasoning alone can use that up.
-	const requested = isDeepSeekPick(model) ? outputLimit : body.max_completion_tokens ?? body.max_tokens ?? outputLimit;
+	const requested = near || isDeepSeekPick(model) ? outputLimit : body.max_completion_tokens ?? body.max_tokens ?? outputLimit;
 	if (allowImages) { screenshotCount(body.messages); }
 	if (!Number.isFinite(requested) || requested < 1) { throw new BudgetError('invalid_output_limit', 'Некорректный лимит ответа.', 400); }
 	const messages = body.messages.map(message => ({ role: message.role, content: Array.isArray(message.content) ? message.content.map(part => part.type === 'image_url' ? { type: 'image_url', image_url: { url: part.image_url.url } } : { type: 'text', text: part.text }) : message.content,
@@ -61,6 +63,14 @@ export async function budgetPrice(body: BudgetBody, source: string, model: strin
 		}
 		input = row.inputPerMillion;
 		output = row.outputPerMillion;
+	} else if (source === 'near') {
+		const row = (await nearCatalog()).find(item => item.id === model);
+		if (!row) { throw new BudgetError('pricing_unavailable', 'NEAR AI сейчас недоступен. Выберите другую модель.', 503); }
+		input = row.inputPerMillion;
+		output = row.outputPerMillion;
+		routerReadRate = row.cacheReadPerMillion;
+		contextWindow = row.contextWindow;
+		if (!row.vision && screenshotCount(body.messages)) { throw new BudgetError('vision_unavailable', 'Выберите модель с поддержкой изображений.', 400); }
 	} else if (!isFreeRouterId(model)) {
 		const row = await routerModel(model);
 		contextWindow = routerContextWindow(row) ?? contextWindow;

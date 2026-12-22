@@ -725,6 +725,57 @@ async function main() {
 			delete process.env.DEEPSEEK_TRIAL_EMAILS;
 		}
 	});
+	await check('NEAR models are listed and billed at catalog prices for allowed paid accounts, and errors are free', async () => {
+		const near = require('../src/lib/llm/near.ts');
+		const model = near.NEAR_MODELS[0];
+		const make = (name, budget) => prisma.user.create({ data: { email: `near-${name}@billing-test.invalid`,
+			...(budget ? { budget: { create: { balanceMicros: 5_000_000, validUntil: new Date(Date.now() + 86_400_000), ...budget } } } : {}) } });
+		const [payer, planned, free, outsider] = await Promise.all([make('payer', {}), make('plan', { planId: 'entry' }), make('free'), make('outsider', {})]);
+		process.env.NEAR_AI_API_KEY = 'mock-near-key';
+		process.env.NEAR_AI_ACCESS = [payer, planned, free].map(user => user.email).join(',');
+		await prisma.billingMarkup.update({ where: { id: 'global' }, data: { percent: 100 } });
+		const originalFetch = global.fetch;
+		const originalError = console.error;
+		let status = 200;
+		let calls = 0;
+		global.fetch = async (url, init) => {
+			if (String(url).endsWith('near.ai/v1/models')) {
+				return Response.json({ data: [{ id: model.upstream, context_length: 1_048_576, input_modalities: ['text'],
+					pricing: { prompt: '0.0000003', completion: '0.0000012', request: '0', input_cache_read: '0.000000006' } }] });
+			}
+			if (!String(url).includes('near.ai/')) { return originalFetch(url, init); }
+			calls++;
+			assert.equal(JSON.parse(init.body).model, model.upstream);
+			if (status !== 200) { return new Response('refused', { status }); }
+			return Response.json({ choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+				usage: { prompt_tokens: 1000, completion_tokens: 100, prompt_tokens_details: { cached_tokens: 500 } } });
+		};
+		const { POST: chat } = require('../src/app/api/chat/completions/route.ts');
+		const headers = async user => ({ Authorization: `Bearer ${await encryptJWT({ userId: user.id })}`, 'Content-Type': 'application/json' });
+		const ask = async user => (await chat(new NextRequest('http://localhost/api/chat/completions', { method: 'POST', headers: await headers(user),
+			body: JSON.stringify({ model: model.id, messages: [{ role: 'user', content: 'near check' }], stream: false }) }))).status;
+		const listed = async user => (await (await getModels(new NextRequest('http://localhost/api/models', { headers: await headers(user) }))).json()).data.some(row => row.id === model.id);
+		const balance = async user => (await prisma.accountBudget.findUniqueOrThrow({ where: { userId: user.id } })).balanceMicros;
+		try {
+			assert.deepEqual(await Promise.all([payer, planned, free, outsider].map(listed)), [true, true, false, false]);
+			assert.deepEqual([await ask(free), await ask(outsider), calls], [400, 400, 0]);
+			assert.deepEqual([await ask(payer), await ask(planned)], [200, 200]);
+			// 500 fresh and 500 cached input tokens, 100 output: 150 + 3 + 120 micro-dollars, doubled by the markup.
+			assert.deepEqual([await balance(payer), await balance(planned)], [5_000_000 - 546, 5_000_000 - 546]);
+			const log = await prisma.usageLog.findFirstOrThrow({ where: { userId: payer.id } });
+			assert.deepEqual([log.source, log.model, log.providerCostMicros, log.accounting, log.costBasis], ['near', model.id, 273, 'reported', 'catalog']);
+			console.error = () => {};
+			const failures = [];
+			for (status of [401, 429, 500]) { failures.push(await ask(payer)); }
+			assert.deepEqual([failures, await balance(payer)], [[503, 429, 500], 5_000_000 - 546]);
+		} finally {
+			global.fetch = originalFetch;
+			console.error = originalError;
+			delete process.env.NEAR_AI_API_KEY;
+			delete process.env.NEAR_AI_ACCESS;
+			await prisma.billingMarkup.update({ where: { id: 'global' }, data: { percent: 5 } });
+		}
+	});
 	await check('a plan payment that cannot open a period is recorded for review, then a correct one opens the plan', async () => {
 		process.env.BILLING_PRODUCT_ENTRY_MONTH = '9101';
 		const { handlePaymentNotice } = require('../src/lib/billingPayment.ts');

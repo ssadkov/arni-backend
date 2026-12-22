@@ -5,7 +5,7 @@ const AMAZON_BONUS_KEY_PREFIX = 'amazon-bonus:';
 
 /** 100 means the user is charged twice the provider price. */
 export const DEFAULT_MARKUP_PERCENT = 100;
-export const MARKUP_PROVIDERS = ['bedrock', 'openrouter', 'image'] as const;
+export const MARKUP_PROVIDERS = ['bedrock', 'openrouter', 'near', 'image'] as const;
 
 export function applyMarkup(micros: number, percent: number): number {
 	if (percent <= 0 || micros <= 0) { return micros; }

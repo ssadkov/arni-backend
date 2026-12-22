@@ -14,6 +14,7 @@ import { completeWithOpenRouter } from '@/lib/llm/openrouter';
 import { lookupOpenRouterGeneration } from '@/lib/llm/openRouterGeneration';
 import { completeWithGemini, geminiPickerAllowed, parseGeminiPickerId } from '@/lib/llm/gemini';
 import { isTrialPick, PAID_DEEPSEEK_MODEL, paidDeepSeekKey, TRIAL_MODEL, TRIAL_PICKER_ID, trialAllowed, trialDailyLimitMicros, trialDayStart, trialProvider } from '@/lib/llm/trialModel';
+import { completeWithNear, isNearId, nearAllowed, nearModel } from '@/lib/llm/near';
 import { resolveLlmProvider } from '@/lib/llm/provider';
 import { recordModelRequest } from '@/lib/modelRequests';
 import { isModelAccessDenied, isRetryableFreeModelFailure, rememberRejected, rememberUnavailable, routeFreeModel } from '@/lib/openRouterStatus';
@@ -130,7 +131,7 @@ export async function POST(req: NextRequest) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) { return NextResponse.json({ error: 'Invalid request' }, { status: 400 }); }
     const budget = await prisma.accountBudget.findUnique({ where: { userId: user.id } });
     // Explicit catalog IDs determine the route; account preference only chooses a default.
-    const provider = typeof body.model === 'string' && (body.model.includes('/') || body.model.endsWith(':free')) ? 'openrouter' : resolveLlmProvider('BEDROCK');
+    const provider = isNearId(body.model) ? 'near' : typeof body.model === 'string' && (body.model.includes('/') || body.model.endsWith(':free')) ? 'openrouter' : resolveLlmProvider('BEDROCK');
     trackedSource = usageSource = provider;
     requestedModel = typeof body.model === 'string' ? body.model.slice(0, 200) : 'unknown';
     // A retired DeepSeek id is served by its successor; the log keeps what the client asked for.
@@ -138,6 +139,9 @@ export async function POST(req: NextRequest) {
     body = managedBody(body as BudgetBody, true);
     if (budget && (typeof body.model !== 'string' || !body.model || body.model.length > 200)) {
       throw new BudgetError('invalid_model', 'Выберите модель.', 400);
+    }
+    if (provider === 'near' && (!budget || !nearAllowed(user.email) || !nearModel(body.model))) {
+      throw new BudgetError('model_unavailable', 'Модель отсутствует в текущем каталоге. Обновите список моделей.', 400);
     }
     const images = screenshotCount(body.messages || []);
     // A picker id (`gemini/<model>:free`) goes straight to Google for accounts that were given it.
@@ -256,6 +260,7 @@ export async function POST(req: NextRequest) {
     upstreamDispatched = true;
     let response = provider === 'bedrock'
       ? await completeWithBedrock(body, forcedBedrockModel, catalogPrice)
+      : provider === 'near' ? await completeWithNear(body)
       : geminiPick ? await pickedGemini(body, geminiPick)
       : await completeWithOpenRouter(await freeRequestBody(body), deepSeekKey);
 
@@ -327,7 +332,8 @@ export async function POST(req: NextRequest) {
     const servedModel = response.headers.get('X-Llm-Model') || forcedBedrockModel || body.model || trackedModel;
 
     if (!response.ok) {
-      if (budgetReservationId) { await settleBudget(budgetReservationId, null, response.status >= 400 && response.status < 500 && response.status !== 408, servedModel); }
+      if (budgetReservationId) { // NEAR answered with an error instead of a completion: the user pays nothing, whatever the status.
+        await settleBudget(budgetReservationId, null, provider === 'near' || response.status >= 400 && response.status < 500 && response.status !== 408, servedModel); }
       const errorText = await response.text();
       await track(response.status, errorText, servedModel);
       if (reservedUserId) {

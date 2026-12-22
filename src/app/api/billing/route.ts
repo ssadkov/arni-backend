@@ -9,6 +9,7 @@ import { applyMarkup, markedPerMillion, markupTable, percentFromTable } from '@/
 import { IMAGE_MODELS } from '@/lib/imageModels';
 import { modelsAllowedForUser } from '@/lib/llm/bedrockAccess';
 import { routerCatalog } from '@/lib/llm/openRouterCatalog';
+import { nearAllowed, nearCatalog } from '@/lib/llm/near';
 import { PAID_DEEPSEEK_MODEL } from '@/lib/llm/trialModel';
 import { webJson, webOptions } from '@/lib/webCors';
 import { webUser } from '@/lib/webSession';
@@ -101,6 +102,12 @@ export async function GET(req: NextRequest) {
 				return { id: model.id, name: model.name, provider: 'Bedrock', input: input.text, output: output.text, inputAmount: input.amount, outputAmount: output.amount };
 			}),
 			...await openRouterTariffs(markups, rates.RUB, plan),
+			...(nearAllowed(user.email) ? await nearCatalog() : []).map(model => {
+				const percent = percentFromTable(markups, { source: 'near', model: model.id });
+				const input = tokenPrice(model.inputPerMillion, percent);
+				const output = tokenPrice(model.outputPerMillion, percent);
+				return { id: model.id, name: model.name, provider: 'NEAR AI', input: input.text, output: output.text, inputAmount: input.amount, outputAmount: output.amount };
+			}),
 			...IMAGE_MODELS.map(model => {
 				const percent = percentFromTable(markups, { source: 'bedrock', model: model.id, operation: 'image' });
 				const amount = applyMarkup(model.costMicros, percent);
