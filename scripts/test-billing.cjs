@@ -737,10 +737,18 @@ async function main() {
 			statuses: ['PLAN_HIDDEN', 'AMOUNT_MISMATCH', 'AMOUNT_MISMATCH'], created: [true, true, false],
 			rows: [['PLAN_HIDDEN', 0], ['AMOUNT_MISMATCH', 0]], budget: null,
 		});
+		// Spending before the plan (DeepSeek or a top-up this week) must not use up the plan's own windows.
+		await prisma.accountBudget.create({ data: {
+			userId: buyer.id, balanceMicros: 0, validUntil: new Date('2027-01-01T00:00:00Z'),
+			fiveHourStartedAt: new Date(), weeklyStartedAt: new Date(), fiveHourUsedMicros: 2_000_000, weeklyUsedMicros: 5_000_000, fiveHourRequests: 40, weeklyRequests: 900,
+		} });
 		const opened = await handlePaymentNotice(notice('ok', '990.00'), 100);
 		const budget = await prisma.accountBudget.findUniqueOrThrow({ where: { userId: buyer.id } });
 		const period = await prisma.budgetWallet.findUniqueOrThrow({ where: { userId_kind: { userId: buyer.id, kind: 'tariff_period' } } });
-		assert.deepEqual([opened.status, budget.planId, period.balanceMicros], ['PAID', 'entry', 9_900_000]);
+		assert.deepEqual(
+			[opened.status, budget.planId, period.balanceMicros, budget.balanceMicros, budget.fiveHourUsedMicros, budget.weeklyUsedMicros, budget.weeklyRequests, budget.weeklyStartedAt, budget.weeklyLimitMicros],
+			['PAID', 'entry', 9_900_000, 0, 0, 0, 0, null, 3_960_000],
+		);
 	});
 
 	await check('a plan holder sees and can use the plan models; others still get paid OpenRouter refused', async () => {
