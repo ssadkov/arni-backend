@@ -66,6 +66,8 @@ type Model = {
   arni_default?: boolean;
   arni_free?: boolean;
   arni_provider?: string;
+  /** Earlier ids this row stands for: a stored pick of one of them stays on this model. */
+  arni_replaces?: string[];
   arni_bonus?: { balanceMicros: number; grantedMicros?: number; expiresAt: string; kind?: 'amazon' | 'deepseek' | 'prize' };
   architecture?: { input_modalities?: string[] };
 };
@@ -163,6 +165,7 @@ async function errorMessage(response: Response) {
 function selectedModel() {
   const stored = localStorage.getItem(MODEL_KEY);
   return models.find(model => model.id === stored)?.id
+    || models.find(model => stored && model.arni_replaces?.includes(stored))?.id
     || models.find(model => model.arni_default && model.arni_free === true)?.id
     || models.find(model => model.arni_free === true)?.id
     || '';

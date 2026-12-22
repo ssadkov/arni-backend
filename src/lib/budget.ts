@@ -9,7 +9,7 @@ import { PAID_DEEPSEEK_MODEL } from './llm/trialModel';
 import { rollTariffAccount } from './tariffAccount';
 import { AMAZON_BONUS_KIND, TARIFF_PERIOD_KIND } from './tariffPeriod';
 import { CONTEST_PRIZE_KIND, pickBonusWallet, walletLedger } from './contestPrizeLogic';
-import { planAllowsModel, tariffPlan, TOPUP_ONLY_MODELS } from './tariffs';
+import { currentModelId, planAllowsModel, tariffPlan, TOPUP_ONLY_MODELS } from './tariffs';
 
 export class BudgetError extends Error {
 	constructor(public readonly code: string, message: string, public readonly status = 429, public readonly resetsAt?: string) {
@@ -96,7 +96,7 @@ export async function reserveBudget(userId: string, model: string, source: strin
 			}
 		}
 		const amazonFunded = wallet != null && (wallet.kind === AMAZON_BONUS_KIND || wallet.kind === CONTEST_PRIZE_KIND);
-		const walletCoversModel = wallet ? (amazonFunded ? amazonEligible : wallet.models.includes(model)) : false;
+		const walletCoversModel = wallet ? (amazonFunded ? amazonEligible : wallet.models.some(id => currentModelId(id) === model)) : false;
 		const windows = wallet && now < wallet.expiresAt && walletCoversModel ? bonusWindows(wallet, now) : null;
 		const walletMicros = wallet && windows
 			? Math.min(reservedMicros, wallet.balanceMicros, windows.fiveHour.remainingMicros, windows.weekly.remainingMicros) : 0;

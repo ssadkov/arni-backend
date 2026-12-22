@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { LAUNCH_MARKUP_PERCENT, plansForSale, periodWindows, planAllowsImageQuality, planAllowsModel, planMarkupPercent, planProductId, planRouterModels, tariffPlan, tariffsEnabled } from './tariffs.ts';
+import { currentModelId, DEEPSEEK_MODEL, LAUNCH_MARKUP_PERCENT, plansForSale, periodWindows, planAllowsImageQuality, planAllowsModel, planMarkupPercent, planProductId, planRouterModels, tariffPlan, tariffsEnabled } from './tariffs.ts';
 
 test('entry sells DeepSeek, Luna and Haiku at the published prices', () => {
 	const entry = tariffPlan('entry');
@@ -9,7 +9,7 @@ test('entry sells DeepSeek, Luna and Haiku at the published prices', () => {
 	assert.equal(entry.monthKopecks, 99_000);
 	assert.equal(entry.yearKopecks, 999_000);
 	assert.deepEqual(entry.models, [
-		'deepseek/deepseek-v4.1-flash-1017',
+		'deepseek/deepseek-v4.1-flash-1214',
 		'openai/gpt-6-luna',
 		'anthropic/claude-haiku-5.5',
 	]);
@@ -45,7 +45,7 @@ test('tariffs stay hidden unless switched on, and plan holders get the plan and 
 		models: planRouterModels(entry),
 	}, {
 		hidden: [false, false, true],
-		models: ['deepseek/deepseek-v4.1-flash-1017', 'openai/gpt-6-luna', 'anthropic/claude-haiku-5.5', 'openai/gpt-5.6-sol-pro', 'moonshotai/kimi-k3.1-pro'],
+		models: ['deepseek/deepseek-v4.1-flash-1214', 'openai/gpt-6-luna', 'anthropic/claude-haiku-5.5', 'openai/gpt-5.6-sol-pro', 'moonshotai/kimi-k3.1-pro'],
 	});
 });
 
@@ -65,4 +65,9 @@ test('plan models bill at the launch markup, the rest keeps the table, and each 
 		markup: [LAUNCH_MARKUP_PERCENT, null, null],
 		products: ['1717', '1719', '1723', '1721', ''],
 	});
+});
+
+test('the retired DeepSeek id resolves to the current one, other ids are untouched', () => {
+	assert.deepEqual(['deepseek/deepseek-v4.1-flash-1017', DEEPSEEK_MODEL, 'openai/gpt-6-luna'].map(currentModelId),
+		[DEEPSEEK_MODEL, DEEPSEEK_MODEL, 'openai/gpt-6-luna']);
 });
