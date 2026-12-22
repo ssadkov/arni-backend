@@ -2,6 +2,7 @@ import type { BudgetWallet, Prisma } from '@prisma/client';
 import prisma from '@/lib/prisma';
 import { currentWindow, FIVE_HOURS_MS, USD_MICROS, WEEK_MS } from './budgetPolicy';
 import { PAID_DEEPSEEK_MODEL } from './llm/trialModel';
+import { currentModelId } from './tariffs';
 
 export const DEEPSEEK_BONUS_KIND = 'deepseek_bonus_2026_12';
 export const DEEPSEEK_BONUS_LEDGER = `wallet:${DEEPSEEK_BONUS_KIND}`;
@@ -53,7 +54,7 @@ export function bonusWindows(wallet: BudgetWallet, now: Date) {
 
 export function bonusSnapshot(wallet: BudgetWallet, now = new Date()) {
 	return {
-		kind: wallet.kind, models: wallet.models, grantedMicros: wallet.grantedMicros,
+		kind: wallet.kind, models: wallet.models.map(currentModelId), grantedMicros: wallet.grantedMicros,
 		balanceMicros: wallet.balanceMicros, expiresAt: wallet.expiresAt.toISOString(),
 		expired: now >= wallet.expiresAt, ...bonusWindows(wallet, now),
 	};

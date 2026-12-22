@@ -1,4 +1,5 @@
 import { isFreeRouterId } from './llm/freeModels.js';
+import { currentModelId, RETIRED_DEEPSEEK_MODELS } from './tariffs';
 
 const AMAZON_BONUS_KEY_PREFIX = 'amazon-bonus:';
 
@@ -20,7 +21,9 @@ export function markedPerMillion(value: number, percent: number): number {
 export function percentFromTable(table: Map<string, number>, input: { source: string; model: string; operation?: string }): number {
 	if (isFreeRouterId(input.model)) { return 0; }
 	const provider = input.operation === 'image' ? 'image' : input.source;
-	const model = table.get(`model:${input.model}`);
+	// A markup set for a retired DeepSeek id stays in force until the current id gets its own.
+	const model = [input.model, ...RETIRED_DEEPSEEK_MODELS.filter(id => currentModelId(id) === input.model)]
+		.map(id => table.get(`model:${id}`)).find(percent => percent !== undefined);
 	if (model !== undefined) { return model; }
 	const scoped = table.get(`provider:${provider}`);
 	if (scoped !== undefined) { return scoped; }

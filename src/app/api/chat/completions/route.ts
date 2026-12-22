@@ -31,7 +31,7 @@ import { isFreeRouterId, isPromoFreeId } from '@/lib/llm/freeModels.js';
 import { freeRequestBody, routerCatalog, routerModel, zeroPrice } from '@/lib/llm/openRouterCatalog';
 import { requestClient } from '@/lib/requestClient';
 import { retryEmptyStream } from '@/lib/llm/emptyStreamRetry';
-import { planMarkupPercent, planRouterModels, tariffPlan } from '@/lib/tariffs';
+import { currentModelId, planMarkupPercent, planRouterModels, tariffPlan } from '@/lib/tariffs';
 
 export const maxDuration = 300;
 
@@ -133,6 +133,8 @@ export async function POST(req: NextRequest) {
     const provider = typeof body.model === 'string' && (body.model.includes('/') || body.model.endsWith(':free')) ? 'openrouter' : resolveLlmProvider('BEDROCK');
     trackedSource = usageSource = provider;
     requestedModel = typeof body.model === 'string' ? body.model.slice(0, 200) : 'unknown';
+    // A retired DeepSeek id is served by its successor; the log keeps what the client asked for.
+    if (typeof body.model === 'string') { body.model = currentModelId(body.model); }
     body = managedBody(body as BudgetBody, true);
     if (budget && (typeof body.model !== 'string' || !body.model || body.model.length > 200)) {
       throw new BudgetError('invalid_model', 'Выберите модель.', 400);

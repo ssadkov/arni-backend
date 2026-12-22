@@ -251,7 +251,7 @@ async function main() {
 		Module._load = function (name, parent, ...rest) {
 			if (name === '@/lib/jwt') { return { decryptJWT: async () => ({ userId }) }; }
 			if (name === 'next/server') { return { ...originalLoad.call(this, name, parent, ...rest), after: () => {} }; }
-			if (name === '@/lib/openRouterStatus') { return { routeFreeModel: async model => ({ model }), rememberUnavailable: () => {}, rememberRejected: () => {}, isModelAccessDenied: () => false }; }
+			if (name === '@/lib/openRouterStatus') { return { routeFreeModel: async model => ({ model }), rememberUnavailable: () => {}, rememberRejected: () => {}, isModelAccessDenied: () => false, isRetryableFreeModelFailure: async () => false }; }
 			if (name === '@/lib/llm/bedrock' || name === '@/lib/llm/openrouter') {
 				const complete = async () => {
 					calls++;
@@ -348,7 +348,7 @@ async function main() {
 		Module._load = function (name, parent, ...rest) {
 			if (name === '@/lib/jwt') { return { decryptJWT: async () => ({ userId }) }; }
 			if (name === 'next/server') { return { ...originalLoad.call(this, name, parent, ...rest), after: () => {} }; }
-			if (name === '@/lib/openRouterStatus') { return { routeFreeModel: async model => ({ model }), rememberUnavailable: () => {}, rememberRejected: () => {}, isModelAccessDenied: () => false }; }
+			if (name === '@/lib/openRouterStatus') { return { routeFreeModel: async model => ({ model }), rememberUnavailable: () => {}, rememberRejected: () => {}, isModelAccessDenied: () => false, isRetryableFreeModelFailure: async () => false }; }
 			if (name === '@/lib/llm/openrouter') { return { completeWithOpenRouter: async () => {
 				calls++;
 				if (mode === 'error') { return new Response('refused', { status: 429 }); }
@@ -536,6 +536,8 @@ async function main() {
 		const other = await reserveBudget(id, 'claude', 'bedrock', 100_000, 3, 15);
 		assert.equal(other.walletMicros, 0);
 		await settleBudget(other.id, null, true);
+		// A wallet granted before the DeepSeek switch still names the retired id.
+		await prisma.budgetWallet.update({ where, data: { models: ['deepseek/deepseek-v4.1-flash-1017'] } });
 		const splitRequest = randomUUID();
 		const split = await reserve(6_000_000, splitRequest);
 		assert.equal(split.walletMicros, 5_000_000);
@@ -701,14 +703,18 @@ async function main() {
 			assert.deepEqual([normal.costMicros, normal.costBasis, normal.finishReason, normal.streamError], [2100, 'provider', 'length', null]);
 			assert.equal(warnings.length, 1);
 			assert.equal(warnings[0].requestId, normal.requestId);
+			await send('retired', id, 'deepseek/deepseek-v4.1-flash-1017');
+			await flush();
+			const retired = await usageRow('retired');
+			assert.deepEqual([retired.model, retired.requestedModel, retired.costMicros], [PAID_DEEPSEEK_MODEL, 'deepseek/deepseek-v4.1-flash-1017', 2100]);
 			await send('trial', trialUser.id, TRIAL_PICKER_ID);
 			await flush();
 			const trial = await usageRow('trial', trialUser.id);
 			assert.deepEqual([trial.costMicros, trial.accounting, trial.costBasis, trial.region, trial.streamError],
 				[2000, 'reported', 'provider_lookup', 'mock', 'missing_done']);
 			assert.equal(await prisma.budgetReservation.count({ where: { userId: trialUser.id } }), 0);
-			assert.deepEqual(lookups, [['gen-paid', 'Bearer mock-paid-key'], ['gen-lookup-failed', 'Bearer mock-paid-key'], ['gen-trial', 'Bearer mock-trial-key']]);
-			assert.equal(errors.length, 4);
+			assert.deepEqual(lookups, [['gen-paid', 'Bearer mock-paid-key'], ['gen-lookup-failed', 'Bearer mock-paid-key'], ['gen-retired', 'Bearer mock-paid-key'], ['gen-trial', 'Bearer mock-trial-key']]);
+			assert.equal(errors.length, 5);
 			assert.doesNotMatch(JSON.stringify(errors), /do-not-log-this-message/);
 		} finally {
 			global.fetch = originalFetch;

@@ -11,7 +11,16 @@ export const WEEK_WINDOW_SHARE = 0.4;
 /** Applied to new charges at launch. 200 means the user pays three times provider cost. */
 export const LAUNCH_MARKUP_PERCENT = 200;
 
-export const DEEPSEEK_MODEL = 'deepseek/deepseek-v4.1-flash-1017';
+export const DEEPSEEK_MODEL = 'deepseek/deepseek-v4.1-flash-1214';
+/**
+ * Earlier DeepSeek ids. Clients, automations, bonus wallets and markup rows still hold them;
+ * a request for one is served and billed as DEEPSEEK_MODEL.
+ */
+export const RETIRED_DEEPSEEK_MODELS: readonly string[] = ['deepseek/deepseek-v4.1-flash-1017'];
+
+export function currentModelId(id: string): string {
+	return RETIRED_DEEPSEEK_MODELS.includes(id) ? DEEPSEEK_MODEL : id;
+}
 export const LUNA_MODEL = 'openai/gpt-6-luna';
 export const HAIKU_MODEL = 'anthropic/claude-haiku-5.5';
 export const SONNET_MODEL = 'anthropic/claude-sonnet-5.5';
