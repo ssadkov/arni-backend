@@ -1,5 +1,6 @@
 import prisma from '@/lib/prisma';
 import { usageCostMicros, type ReportedUsage } from './budgetPolicy';
+import { budgetPrice, managedBody, type BudgetBody } from './budgetPricing';
 import { modelCapabilities } from './llm/modelCapabilities';
 import { utcDayKey } from './freeSteps';
 
@@ -11,8 +12,6 @@ import { utcDayKey } from './freeSteps';
  */
 export const FREE_BEDROCK_PICKER_ID = 'arni-free/bedrock:free';
 const DEFAULT_MODEL = 'qwen.qwen3-next-80b-a3b';
-/** Assumed answer size when a step is admitted; the real cost replaces it when the answer ends. */
-const ESTIMATED_OUTPUT_TOKENS = 1000;
 
 export function isFreeBedrockPick(id: unknown): boolean {
 	return id === FREE_BEDROCK_PICKER_ID;
@@ -41,11 +40,6 @@ export function freeBedrockConfig(env: Record<string, string | undefined> = proc
 	};
 }
 
-/** Rough cost of a step before it runs: three bytes per token is above what Russian text and code really take. */
-export function estimateMicros(bytes: number, contextWindow: number, input: number, output: number): number {
-	return Math.ceil(Math.min(bytes / 3, contextWindow) * input + ESTIMATED_OUTPUT_TOKENS * output);
-}
-
 /** The model row, or null when the giveaway is off or the model has no price. */
 export async function freeBedrockModel() {
 	const config = freeBedrockConfig();
@@ -55,16 +49,18 @@ export async function freeBedrockModel() {
 }
 
 /**
- * Admits one step and books its estimated cost, or returns null when a cap is reached. The booking is the step's
- * own usage row, written under a lock, so parallel requests cannot pass the caps together. If the server dies
- * mid-answer the estimate simply stays.
+ * Normalize before admission and return the exact body covered by the reservation. The upper bound includes
+ * protocol overhead, cache pricing and the accepted output limit. Check and book every cap under one lock;
+ * if the server dies mid-answer or usage is missing, the full reservation stays.
  */
-export async function reserveFreeBedrock(input: { userId: string; requestId: string; bytes: number; chatId?: string; client?: string }, now = new Date()): Promise<string | null> {
+export async function reserveFreeBedrock(input: { userId: string; requestId: string; body: BudgetBody; chatId?: string; client?: string }, now = new Date()): Promise<BudgetBody | null> {
 	const model = await freeBedrockModel();
 	if (!model) { return null; }
 	const { limits } = model;
 	const capabilities = modelCapabilities(model.id);
-	const estimate = estimateMicros(input.bytes, capabilities.contextWindow, model.input, model.output);
+	const body = managedBody({ ...input.body, model: model.id });
+	const price = await budgetPrice(body, 'bedrock', model.id);
+	const estimate = price.reservedMicros;
 	const day = new Date(`${utcDayKey(now)}T00:00:00.000Z`);
 	const month = new Date(now.getTime() - 30 * 86_400_000);
 	return prisma.$transaction(async tx => {
@@ -84,10 +80,10 @@ export async function reserveFreeBedrock(input: { userId: string; requestId: str
 		await tx.usageLog.create({ data: {
 			userId: input.userId, requestId: input.requestId, chatId: input.chatId, client: input.client, createdAt: now,
 			model: model.id, requestedModel: FREE_BEDROCK_PICKER_ID, source: 'bedrock', region: capabilities.region || process.env.AWS_REGION || 'us-east-1',
-			promptTokens: 0, completionTokens: 0, inputPerMillion: model.input, outputPerMillion: model.output,
+			promptTokens: 0, completionTokens: 0, inputPerMillion: price.input, outputPerMillion: price.output,
 			costMicros: 0, providerCostMicros: estimate, accounting: 'estimated', costBasis: 'reservation',
 		} });
-		return model.id;
+		return body;
 	});
 }
 

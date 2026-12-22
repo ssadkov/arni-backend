@@ -148,9 +148,9 @@ export async function POST(req: NextRequest) {
       reservedUserId = user.id;
       const hasImage = Array.isArray(body.messages) && body.messages.some((message: { content?: unknown }) =>
         Array.isArray(message?.content) && message.content.some((part: { type?: unknown }) => part?.type === 'image_url'));
-      freeBedrock = hasImage ? null : await reserveFreeBedrock({ userId: user.id, requestId, chatId, client,
-        bytes: Buffer.byteLength(JSON.stringify({ messages: body.messages, tools: body.tools })) });
-      if (freeBedrock) { body.model = freeBedrock; }
+      const reservation = hasImage ? null : await reserveFreeBedrock({ userId: user.id, requestId, chatId, client, body });
+      freeBedrock = reservation?.model ?? null;
+      if (reservation) { body = reservation; }
       else {
         const free = pickFreeModels((await routerCatalog()).filter(model => zeroPrice(model) && model.id.endsWith(':free') && (!hasImage || model.architecture?.input_modalities?.includes('image'))));
         if (!free.length) { throw new BudgetError('model_unavailable', 'Бесплатные модели сейчас недоступны. Повторите позже.', 503); }
@@ -353,7 +353,8 @@ export async function POST(req: NextRequest) {
 
     if (!response.ok) {
       if (budgetReservationId) { await settleBudget(budgetReservationId, null, response.status >= 400 && response.status < 500 && response.status !== 408, servedModel); }
-      if (freeBedrock) { await releaseFreeBedrock(requestId); }
+      // Timeouts and server failures may follow billable work; keep the reservation without usage.
+      if (freeBedrock && response.status >= 400 && response.status < 500 && response.status !== 408) { await releaseFreeBedrock(requestId); }
       const errorText = await response.text();
       await track(response.status, errorText, servedModel);
       if (reservedUserId) {
