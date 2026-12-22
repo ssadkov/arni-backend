@@ -1,3 +1,4 @@
+import { DEEPSEEK_MODEL, RETIRED_DEEPSEEK_MODELS } from '../tariffs';
 import type { RouterModel } from './openRouterCatalog';
 
 /**
@@ -6,8 +7,9 @@ import type { RouterModel } from './openRouterCatalog';
  * Arni pays for it: it runs on its own OpenRouter key (OPENROUTER_TRIAL_API_KEY) so the key's spend limit
  * caps the whole test, and each account is capped per UTC day (DEEPSEEK_TRIAL_DAILY_USD).
  */
+/** Kept across snapshots: clients store it and the daily spend is counted by it. */
 export const TRIAL_PICKER_ID = 'arni-trial/deepseek-v4.1-flash-1017:free';
-export const TRIAL_MODEL = 'deepseek/deepseek-v4.1-flash-1017';
+export const TRIAL_MODEL = DEEPSEEK_MODEL;
 /**
  * DeepSeek thinks by default, and reasoning counts toward the output limit. With the free models' 16K a long
  * answer plus reasoning ran out before the tool call. 64K costs at most ~$0.03 per step at Wafer's $0.50/1M.
@@ -92,5 +94,5 @@ export function paidDeepSeekRow(router: readonly RouterModel[], maxCompletionTok
 	const row = trialCatalogRow(router, maxCompletionTokens);
 	if (!row) { return null; }
 	const model = router.find(item => item.id === PAID_DEEPSEEK_MODEL)!;
-	return { ...row, id: PAID_DEEPSEEK_MODEL, name: model.name, arni_recommended: true };
+	return { ...row, id: PAID_DEEPSEEK_MODEL, name: model.name, arni_recommended: true, arni_replaces: RETIRED_DEEPSEEK_MODELS };
 }

@@ -14,7 +14,7 @@ import { readAmazonBonusModelIds } from '@/lib/amazonBonusModels';
 import { readContestPrize } from '@/lib/contestPrize';
 import { readDeepSeekBonus } from '@/lib/deepSeekBonus';
 import { planAllowsModel, planMarkupPercent, planRouterModels, tariffPlan, type TariffPlan } from '@/lib/tariffs';
-import { FREE_BEDROCK_PICKER_ID, freeBedrockModel } from '@/lib/freeBedrock';
+import { FREE_BEDROCK_PICKER_ID, freeBedrockOffer, hasPaidAccess } from '@/lib/freeBedrock';
 import { AMAZON_BONUS_KIND } from '@/lib/tariffPeriod';
 import { PAID_DEEPSEEK_MODEL } from '@/lib/llm/trialModel';
 import { defaultFreeModelId, isRecommendedModel, pickBedrockModels, pickFreeModels } from '@/lib/modelPicker';
@@ -37,6 +37,7 @@ export async function GET(req: NextRequest) {
 		let bonus: { balanceMicros: number; expiresAt: string; kind?: 'deepseek' | 'amazon' } | null = null;
 		let amazonBonus: { balanceMicros: number; grantedMicros: number; expiresAt: string; kind: 'amazon' | 'prize' } | null = null;
 		let plan: TariffPlan | null = null;
+		let giftUserId: string | null = null;
 		let markups = new Map<string, number>();
 		const auth = req.headers.get('authorization');
 		if (auth?.startsWith('Bearer ')) {
@@ -46,6 +47,7 @@ export async function GET(req: NextRequest) {
 			const user = await prisma.user.findUnique({ where: { id: userId }, include: { budget: true } });
 			if (!user || user.isBanned) { return NextResponse.json({ error: 'Account is blocked' }, { status: 403, headers: webCorsHeaders(req) }); }
 			managed = Boolean(user.budget);
+			giftUserId = hasPaidAccess(user.budget) ? null : userId;
 			// Google's free tier is offered to named accounts only (GEMINI_PICKER_EMAILS).
 			if (geminiPickerAllowed(user.email)) { gemini = geminiPickerCatalog(FREE_MAX_OUTPUT_TOKENS); }
 			// Paid DeepSeek test for named accounts only (DEEPSEEK_TRIAL_EMAILS).
@@ -112,8 +114,8 @@ export async function GET(req: NextRequest) {
 			top_provider: { ...model.top_provider, max_completion_tokens: outputLimit(model) },
 			arni_traffic: lights.get(model.id), arni_recommended: isRecommendedModel(model.id),
 		}));
-		// Signed-in accounts only: every step is counted per account. Listed first, never the default.
-		const gift = auth ? await freeBedrockModel() : null;
+		// Signed-in accounts without a plan or balance, while places last. Listed first, never the default.
+		const gift = giftUserId ? await freeBedrockOffer(giftUserId) : null;
 		const giftRows = gift ? [{
 			...managedModelMetadata(gift.id), id: FREE_BEDROCK_PICKER_ID, name: `${gift.name} · до ${gift.limits.stepsPerDay} шагов в день`,
 			arni_provider: 'bedrock', arni_free: true, arni_default: false, arni_recommended: true, arni_traffic: 'green',

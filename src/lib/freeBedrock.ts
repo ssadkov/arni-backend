@@ -6,7 +6,8 @@ import { utcDayKey } from './freeSteps';
 /**
  * One Bedrock model offered free and paid by Arni's AWS credits. The id ends with `:free`, so clients list it
  * as a free model with no change, and it does not name the model, so FREE_BEDROCK_MODEL can switch it later.
- * Every step is also one of the user's daily free steps. When a cap is reached the chat goes on with an
+ * Every step is also one of the user's daily free steps. It is for accounts without a paid plan or balance, and
+ * only the first FREE_BEDROCK_MAX_USERS of them who use it. When a cap is reached the chat goes on with an
  * OpenRouter free model.
  */
 export const FREE_BEDROCK_PICKER_ID = 'arni-free/bedrock:free';
@@ -23,7 +24,12 @@ function setting(value: string | undefined, fallback: number): number {
 	return value?.trim() && Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
 }
 
-export type FreeBedrockLimits = { stepsPerDay: number; userDayMicros: number; userMonthMicros: number; allDayMicros: number; allTimeMicros: number };
+/** A live plan or top-up money: such an account already has better models and does not take a free place. */
+export function hasPaidAccess(budget: { planId: string | null; paidUntil: Date | null; balanceMicros: number } | null | undefined, now = new Date()): boolean {
+	return Boolean(budget && (budget.balanceMicros > 0 || budget.planId && budget.paidUntil && budget.paidUntil > now));
+}
+
+export type FreeBedrockLimits = { maxUsers: number; stepsPerDay: number; userDayMicros: number; userMonthMicros: number; allDayMicros: number; allTimeMicros: number };
 
 /** Off unless FREE_BEDROCK_ENABLED=true. The all-time cap bounds the whole giveaway, whatever the daily numbers. */
 export function freeBedrockConfig(env: Record<string, string | undefined> = process.env): { model: string; limits: FreeBedrockLimits } | null {
@@ -32,11 +38,12 @@ export function freeBedrockConfig(env: Record<string, string | undefined> = proc
 	return {
 		model: env.FREE_BEDROCK_MODEL?.trim() || DEFAULT_MODEL,
 		limits: {
+			maxUsers: Math.floor(setting(env.FREE_BEDROCK_MAX_USERS, 100)),
 			stepsPerDay: Math.floor(setting(env.FREE_BEDROCK_STEPS_PER_DAY, 20)),
 			userDayMicros: micros(env.FREE_BEDROCK_USER_DAY_USD, 0.15),
 			userMonthMicros: micros(env.FREE_BEDROCK_USER_MONTH_USD, 1.25),
 			allDayMicros: micros(env.FREE_BEDROCK_ALL_DAY_USD, 4),
-			allTimeMicros: micros(env.FREE_BEDROCK_ALL_TIME_USD, 240),
+			allTimeMicros: micros(env.FREE_BEDROCK_ALL_TIME_USD, 200),
 		},
 	};
 }
@@ -54,6 +61,16 @@ export async function freeBedrockModel() {
 		? { id: row.id, name: row.name, input: row.inputPerMillion, output: row.outputPerMillion, limits: config.limits } : null;
 }
 
+/** The model row for the picker, or null when every place is taken by other accounts. */
+export async function freeBedrockOffer(userId: string) {
+	const model = await freeBedrockModel();
+	if (!model) { return null; }
+	const [places] = await prisma.$queryRaw<Array<{ users: number; member: boolean }>>`
+		SELECT COUNT(DISTINCT "userId")::int AS "users", COALESCE(BOOL_OR("userId" = ${userId}), false) AS "member"
+		FROM "UsageLog" WHERE "requestedModel" = ${FREE_BEDROCK_PICKER_ID} AND "source" = 'bedrock'`;
+	return places.member || places.users < model.limits.maxUsers ? model : null;
+}
+
 /**
  * Admits one step and books its estimated cost, or returns null when a cap is reached. The booking is the step's
  * own usage row, written under a lock, so parallel requests cannot pass the caps together. If the server dies
@@ -69,13 +86,15 @@ export async function reserveFreeBedrock(input: { userId: string; requestId: str
 	const month = new Date(now.getTime() - 30 * 86_400_000);
 	return prisma.$transaction(async tx => {
 		await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('free-bedrock'))`;
-		const [spent] = await tx.$queryRaw<Array<{ steps: number; userDay: number; userMonth: number; allDay: number; allTime: number }>>`
-			SELECT COUNT(*) FILTER (WHERE "userId" = ${input.userId} AND "createdAt" >= ${day})::int AS "steps",
+		const [spent] = await tx.$queryRaw<Array<{ users: number; member: boolean; steps: number; userDay: number; userMonth: number; allDay: number; allTime: number }>>`
+			SELECT COUNT(DISTINCT "userId")::int AS "users", COALESCE(BOOL_OR("userId" = ${input.userId}), false) AS "member",
+				COUNT(*) FILTER (WHERE "userId" = ${input.userId} AND "createdAt" >= ${day})::int AS "steps",
 				COALESCE(SUM("providerCostMicros") FILTER (WHERE "userId" = ${input.userId} AND "createdAt" >= ${day}), 0)::float8 AS "userDay",
 				COALESCE(SUM("providerCostMicros") FILTER (WHERE "userId" = ${input.userId} AND "createdAt" >= ${month}), 0)::float8 AS "userMonth",
 				COALESCE(SUM("providerCostMicros") FILTER (WHERE "createdAt" >= ${day}), 0)::float8 AS "allDay",
 				COALESCE(SUM("providerCostMicros"), 0)::float8 AS "allTime"
 			FROM "UsageLog" WHERE "requestedModel" = ${FREE_BEDROCK_PICKER_ID} AND "source" = 'bedrock'`;
+		if (!spent.member && spent.users >= limits.maxUsers) { return null; }
 		if (spent.steps >= limits.stepsPerDay || spent.userDay + estimate > limits.userDayMicros || spent.userMonth + estimate > limits.userMonthMicros
 			|| spent.allDay + estimate > limits.allDayMicros || spent.allTime + estimate > limits.allTimeMicros) {
 			return null;

@@ -19,15 +19,16 @@
 
 ### Бесплатная модель на кредитах AWS (2026-12-22)
 
-`arni-free/bedrock:free` в списке моделей: бесплатно для пользователя, платят кредиты AWS. Код в `src/lib/freeBedrock.ts`. Выключено, пока не задано `FREE_BEDROCK_ENABLED=true`. Любой лимит исчерпан или в чате есть картинка — шаг уходит в бесплатную модель OpenRouter.
+`arni-free/bedrock:free` в списке моделей: бесплатно для пользователя, платят кредиты AWS. Только для аккаунтов без действующего тарифа и без денег на балансе, места достаются первым, кто сделал шаг. Код в `src/lib/freeBedrock.ts`. Выключено, пока не задано `FREE_BEDROCK_ENABLED=true`. Любой лимит исчерпан, места заняты, в чате есть картинка или AWS отказал — шаг уходит в бесплатную модель OpenRouter.
 
 | Переменная | По умолчанию |
 |---|---|
 | `FREE_BEDROCK_MODEL` | `qwen.qwen3-next-80b-a3b` |
+| `FREE_BEDROCK_MAX_USERS` | 100 человек |
 | `FREE_BEDROCK_STEPS_PER_DAY` | 20 на человека, входят в общие бесплатные шаги |
 | `FREE_BEDROCK_USER_DAY_USD` / `FREE_BEDROCK_USER_MONTH_USD` | 0.15 / 1.25 |
 | `FREE_BEDROCK_ALL_DAY_USD` | 4 на всех |
-| `FREE_BEDROCK_ALL_TIME_USD` | 240 на всех за всё время |
+| `FREE_BEDROCK_ALL_TIME_USD` | 200 на всех за всё время |
 
 Расход: `SUM("providerCostMicros")` в `UsageLog`, где `"requestedModel" = 'arni-free/bedrock:free' AND "source" = 'bedrock'`. Перед сменой модели проверить, что она есть в каталоге с ценой и описана в `modelCapabilities.ts`.
 

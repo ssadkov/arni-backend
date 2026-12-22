@@ -23,3 +23,10 @@ test('model markup wins over provider and global', () => {
 	assert.equal(percentFromTable(table, { source: 'bedrock', model: 'stability.core', operation: 'image' }), 25);
 	assert.equal(percentFromTable(table, { source: 'openrouter', model: 'paid' }), 100);
 });
+
+test('a markup set for the retired DeepSeek id applies until the current id has its own', () => {
+	const input = { source: 'openrouter', model: 'deepseek/deepseek-v4.1-flash-1214' };
+	const old = ['model:deepseek/deepseek-v4.1-flash-1017', 5] as const;
+	assert.equal(percentFromTable(new Map([old]), input), 5);
+	assert.equal(percentFromTable(new Map([old, [`model:${input.model}`, 0]]), input), 0);
+});
