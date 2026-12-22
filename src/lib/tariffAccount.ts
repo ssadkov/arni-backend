@@ -32,7 +32,11 @@ export async function applyTariffPurchase(
 		periodEndsAt: current?.periodEndsAt ?? null,
 		periodInvoiceId: current?.periodInvoiceId ?? null,
 	}, plan, term, invoiceId, now);
-	const windows = effect.grantPeriod ? windowLimits(monthMicros) : null;
+	// A new period gets fresh windows: spending before the purchase must not use up the plan's week.
+	const windows = effect.grantPeriod ? {
+		...windowLimits(monthMicros),
+		fiveHourStartedAt: null, weeklyStartedAt: null, fiveHourUsedMicros: 0, weeklyUsedMicros: 0, fiveHourRequests: 0, weeklyRequests: 0,
+	} : null;
 	await tx.accountBudget.upsert({
 		where: { userId },
 		create: {
