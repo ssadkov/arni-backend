@@ -82,6 +82,8 @@ type ImageGenModel = {
   costMicros: number;
   supportsReference?: boolean;
 };
+/** Free weekly pictures; null when the account pays for them. */
+type FreeImages = { remaining: number; limit: number };
 type BackgroundRemoval = { name: string; costMicros: number };
 
 const app = document.querySelector<HTMLDivElement>('#app');
@@ -101,6 +103,7 @@ let imageModels: ImageGenModel[] = [];
 let imageGenEnabled: boolean | null = null;
 let imageGenDefault = '';
 let backgroundRemoval: BackgroundRemoval | null = null;
+let freeImages: FreeImages | null = null;
 let chatListRequest = 0;
 let chatsLoading = false;
 let chatsError = false;
@@ -197,7 +200,9 @@ async function refreshImageConfig() {
       default_model?: string;
       models?: ImageGenModel[];
       backgroundRemoval?: BackgroundRemoval;
+      freeImages?: FreeImages | null;
     };
+    freeImages = body.freeImages ?? null;
     backgroundRemoval = body.backgroundRemoval ?? null;
     imageGenEnabled = body.enabled === true;
     imageGenDefault = body.default_model || '';
@@ -206,6 +211,7 @@ async function refreshImageConfig() {
     imageGenEnabled = false;
     imageModels = [];
     backgroundRemoval = null;
+    freeImages = null;
   }
   if (document.querySelector('#composer')) {
     paintImageGenModels();
@@ -672,7 +678,7 @@ function renderApp() {
               <button id="send" class="primary send-button" type="submit" aria-label="Отправить">${icon('send')}<span>Отправить</span></button>
             </div>
             <div id="image-gen-picker" class="image-gen-picker" hidden>
-              <p class="image-gen-hint muted">Выберите модель и проверьте цену. Для референса прикрепите PNG или JPEG через «+» и выберите «Точные картинки».</p>
+              <p id="image-gen-hint" class="image-gen-hint muted"></p>
               <div id="image-gen-options" class="image-gen-options" role="radiogroup" aria-label="Модель изображения"></div>
             </div>
             <p id="status" class="composer-status" role="status" hidden></p>
@@ -999,13 +1005,17 @@ function paintImageGenModels() {
   if (picker.hidden) {
     return;
   }
+  document.querySelector('#image-gen-hint')!.textContent = !freeImages
+    ? 'Выберите модель и проверьте цену. Для референса прикрепите PNG или JPEG через «+» и выберите «Точные картинки».'
+    : freeImages.remaining ? `Осталось бесплатных картинок: ${freeImages.remaining} из ${freeImages.limit} за 7 дней.`
+      : `Бесплатные картинки закончились: ${freeImages.limit} за 7 дней.`;
   if (!imageModels.length) {
     options.innerHTML = '<p class="muted">Загружаем модели изображений…</p>';
     return;
   }
   const current = selectedImageGenModel();
   options.innerHTML = imageModels.map(model => `<button type="button" class="image-gen-option" data-image-model="${escapeHtml(model.id)}" aria-pressed="${model.id === current}">
-    <span><strong>${escapeHtml(model.name)}</strong><small>${escapeHtml(model.modelName || model.id)} · ${money(model.costMicros)} · ${escapeHtml(model.description)}</small></span>
+    <span><strong>${escapeHtml(model.name)}</strong><small>${escapeHtml(model.modelName || model.id)} · ${freeImages ? 'бесплатно' : money(model.costMicros)} · ${escapeHtml(model.description)}</small></span>
     ${model.id === current ? icon('check') : ''}
   </button>`).join('');
   options.querySelectorAll<HTMLButtonElement>('[data-image-model]').forEach(button => button.addEventListener('click', () => {
