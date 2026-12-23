@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { currentModelId, DEEPSEEK_MODEL, LAUNCH_MARKUP_PERCENT, plansForSale, periodWindows, planAllowsImageQuality, planAllowsModel, planMarkupPercent, planProductId, planRouterModels, tariffPlan, tariffsEnabled } from './tariffs.ts';
+import { currentModelId, DEEPSEEK_MODEL, LAUNCH_MARKUP_PERCENT, plansForSale, periodWindows, planAllowsImageQuality, planAllowsModel, planMarkupPercent, planModelNames, planProductId, planRouterModels, tariffPlan, tariffsEnabled } from './tariffs.ts';
 
 test('entry sells DeepSeek, Luna and Haiku at the published prices', () => {
 	const entry = tariffPlan('entry');
@@ -34,6 +34,17 @@ test('main adds Sonnet, Sol and Kimi, programmer adds Opus and Terra but is not 
 	assert.equal(planAllowsModel(programmer, 'openai/gpt-6.2-sol'), true);
 	assert.equal(planRouterModels(programmer).includes('openai/gpt-5.6-sol-pro'), false);
 	assert.deepEqual(plansForSale().map(plan => plan.id), ['entry', 'main']);
+});
+
+test('every plan covers the NEAR models, named only to accounts that can open them', () => {
+	const near = 'near/qwen3.8-27b-uncensored';
+	for (const id of ['entry', 'main', 'programmer']) {
+		const plan = tariffPlan(id);
+		assert.ok(plan);
+		assert.deepEqual([planAllowsModel(plan, near), planAllowsModel(plan, 'near/unknown'), planMarkupPercent(plan, near)], [true, false, LAUNCH_MARKUP_PERCENT]);
+		assert.equal(planRouterModels(plan).includes(near), false);
+		assert.deepEqual([planModelNames(plan, false).length, planModelNames(plan, true).slice(-1)], [plan.models.length, ['Qwen 3.8 27B без цензуры']]);
+	}
 });
 
 test('paid windows are 15 percent per five hours and 40 percent per week', () => {

@@ -2,7 +2,7 @@ import type { Prisma } from '@prisma/client';
 import prisma from '@/lib/prisma';
 import { readAmazonBonusModelIds } from './amazonBonusModels';
 import type { PlanId, TariffPlan } from './tariffs';
-import { PLAN_MODEL_LABELS, tariffPlan, YEAR_PERIODS } from './tariffs';
+import { planModelNames, tariffPlan, YEAR_PERIODS } from './tariffs';
 import {
 	AMAZON_BONUS_KIND,
 	amazonBonusEnabled,
@@ -144,6 +144,7 @@ export function planState(
 	wallets: PlanWalletSnapshot[],
 	now = new Date(),
 	amazonModels?: string[],
+	nearOpen = false,
 ): CurrentPlanState {
 	const live = (kind: string) => wallets.find(item => item.kind === kind && now < item.expiresAt) ?? null;
 	const period = live(TARIFF_PERIOD_KIND);
@@ -152,7 +153,7 @@ export function planState(
 		id: plan.id,
 		title: plan.title,
 		active: Boolean(budget.paidUntil && now < budget.paidUntil),
-		models: plan.models.map(id => PLAN_MODEL_LABELS[id] || id),
+		models: planModelNames(plan, nearOpen),
 		paidUntil: budget.paidUntil?.toISOString() ?? null,
 		periodEndsAt: budget.periodEndsAt?.toISOString() ?? null,
 		periodLeftMicros: period?.balanceMicros ?? 0,

@@ -2,7 +2,7 @@
  * NEAR AI Cloud: open models served from attested TEE hosts, OpenAI-compatible.
  * Arni's server sends plain requests, so this is not end-to-end encryption: never call it that in the UI.
  * Off until NEAR_AI_API_KEY is set and NEAR_AI_ACCESS names accounts (comma-separated emails) or is `*`.
- * Only accounts with a budget can use it; plan holders pay from their top-up.
+ * Only accounts with a budget can use it; every plan covers them from its period credit.
  */
 const API = 'https://cloud-api.near.ai/v1';
 const PREFIX = 'near/';
