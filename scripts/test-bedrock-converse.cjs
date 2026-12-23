@@ -275,6 +275,14 @@ async function main() {
 			assert.equal(response.status, 400);
 			assert.equal(sent - before, 1);
 		});
+		await check('only an explicit AWS error is marked as not billed; a timeout or a lost connection is not', async () => {
+			const marks = [];
+			for (const status of [429, 500, 503, 408, 200, undefined]) {
+				runtime.BedrockRuntimeClient.prototype.send = async () => { throw Object.assign(new Error('failed'), status ? { $metadata: { httpStatusCode: status } } : {}); };
+				marks.push((await completeWithBedrock({ messages: [{ role: 'user', content: 'Test.' }] }, model)).headers.get('X-Llm-Not-Billed'));
+			}
+			assert.deepEqual(marks, ['1', '1', '1', null, null, null]);
+		});
 	} finally {
 		runtime.BedrockRuntimeClient.prototype.send = savedSend;
 		if (savedToken === undefined) { delete process.env.AWS_BEARER_TOKEN_BEDROCK; } else { process.env.AWS_BEARER_TOKEN_BEDROCK = savedToken; }

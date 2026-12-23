@@ -14,6 +14,7 @@ import { readAmazonBonusModelIds } from '@/lib/amazonBonusModels';
 import { readContestPrize } from '@/lib/contestPrize';
 import { readDeepSeekBonus } from '@/lib/deepSeekBonus';
 import { planAllowsModel, planMarkupPercent, planRouterModels, tariffPlan, type TariffPlan } from '@/lib/tariffs';
+import { FREE_BEDROCK_PICKER_ID, freeBedrockOffer, hasPaidAccess } from '@/lib/freeBedrock';
 import { AMAZON_BONUS_KIND } from '@/lib/tariffPeriod';
 import { PAID_DEEPSEEK_MODEL } from '@/lib/llm/trialModel';
 import { defaultFreeModelId, isRecommendedModel, pickBedrockModels, pickFreeModels } from '@/lib/modelPicker';
@@ -36,6 +37,7 @@ export async function GET(req: NextRequest) {
 		let bonus: { balanceMicros: number; expiresAt: string; kind?: 'deepseek' | 'amazon' } | null = null;
 		let amazonBonus: { balanceMicros: number; grantedMicros: number; expiresAt: string; kind: 'amazon' | 'prize' } | null = null;
 		let plan: TariffPlan | null = null;
+		let giftUserId: string | null = null;
 		let markups = new Map<string, number>();
 		const auth = req.headers.get('authorization');
 		if (auth?.startsWith('Bearer ')) {
@@ -45,6 +47,7 @@ export async function GET(req: NextRequest) {
 			const user = await prisma.user.findUnique({ where: { id: userId }, include: { budget: true } });
 			if (!user || user.isBanned) { return NextResponse.json({ error: 'Account is blocked' }, { status: 403, headers: webCorsHeaders(req) }); }
 			managed = Boolean(user.budget);
+			giftUserId = hasPaidAccess(user.budget) ? null : userId;
 			// Google's free tier is offered to named accounts only (GEMINI_PICKER_EMAILS).
 			if (geminiPickerAllowed(user.email)) { gemini = geminiPickerCatalog(FREE_MAX_OUTPUT_TOKENS); }
 			// Paid DeepSeek test for named accounts only (DEEPSEEK_TRIAL_EMAILS).
@@ -111,6 +114,13 @@ export async function GET(req: NextRequest) {
 			top_provider: { ...model.top_provider, max_completion_tokens: outputLimit(model) },
 			arni_traffic: lights.get(model.id), arni_recommended: isRecommendedModel(model.id),
 		}));
+		// Signed-in accounts without a plan or balance, while places last. Listed first, never the default.
+		const gift = giftUserId ? await freeBedrockOffer(giftUserId) : null;
+		const giftRows = gift ? [{
+			...managedModelMetadata(gift.id), id: FREE_BEDROCK_PICKER_ID, name: `${gift.name} · до ${gift.limits.stepsPerDay} шагов в день`,
+			arni_provider: 'bedrock', arni_free: true, arni_default: false, arni_recommended: true, arni_traffic: 'green',
+			supported_parameters: ['tools'], pricing: { prompt: '0', completion: '0', request: '0' },
+		}] : [];
 		const trialRow = trial && !bonus ? trialCatalogRow(router, TRIAL_MAX_OUTPUT_TOKENS) : null;
 		// Paying accounts get DeepSeek from their budget, listed first among the paid models.
 		const paidBase = managed ? paidDeepSeekRow(router, TRIAL_MAX_OUTPUT_TOKENS) : null;
@@ -139,7 +149,7 @@ export async function GET(req: NextRequest) {
 			name: `${paidRow.name} · бонус $${(bonus.balanceMicros / 1_000_000).toFixed(2)} до ${new Date(bonus.expiresAt).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', timeZone: 'Asia/Almaty' })}`,
 			arni_bonus: bonus,
 		} : paidRow;
-		return NextResponse.json({ arni_managed: managed, billingRates: rates, data: [...(trialRow ? [trialRow] : []), ...(bonusRow ? [bonusRow] : []), ...planRows, ...bedrock, ...models, ...gemini] }, {
+		return NextResponse.json({ arni_managed: managed, billingRates: rates, data: [...(trialRow ? [trialRow] : []), ...(bonusRow ? [bonusRow] : []), ...planRows, ...bedrock, ...giftRows, ...models, ...gemini] }, {
 			headers: { 'Cache-Control': auth ? 'private, no-store' : 'public, s-maxage=60, stale-while-revalidate=300', ...webCorsHeaders(req) },
 		});
 	} catch (error) {

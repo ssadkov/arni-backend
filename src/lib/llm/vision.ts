@@ -55,8 +55,18 @@ export function screenshotCount(messages: Array<Record<string, unknown>>) {
 	return count;
 }
 
-/** Upper-bound unmerged vision patches for models without a CountTokens API. */
-export function conservativeInputTokenBound(messages: Array<Record<string, unknown>>, tools: unknown) {
+/** Bytes of a request as JSON; raw image bytes are left out because they are priced by patches. */
+function requestBytes(request: unknown): number {
+	return Buffer.byteLength(JSON.stringify(request, function (this: Record<string, unknown>, key, value) {
+		return this[key] instanceof Uint8Array ? '' : value;
+	}), 'utf8');
+}
+
+/**
+ * Upper-bound unmerged vision patches for models without a CountTokens API. `dispatched` is the converted provider
+ * request: repairing tool history can make it larger than what the client sent, so the larger of the two counts.
+ */
+export function conservativeInputTokenBound(messages: Array<Record<string, unknown>>, tools: unknown, dispatched?: unknown) {
 	let patches = 0;
 	const textMessages = messages.map(message => ({ ...message, content: Array.isArray(message.content)
 		? message.content.map(part => {
@@ -65,5 +75,5 @@ export function conservativeInputTokenBound(messages: Array<Record<string, unkno
 			patches += Math.ceil(width / 14) * Math.ceil(height / 14) + 1024;
 			return { type: 'text', text: '[image]' };
 		}) : message.content }));
-	return Buffer.byteLength(JSON.stringify({ messages: textMessages, tools }), 'utf8') + 1024 + messages.length * 32 + patches;
+	return Math.max(requestBytes({ messages: textMessages, tools }), dispatched === undefined ? 0 : requestBytes(dispatched)) + 1024 + messages.length * 32 + patches;
 }

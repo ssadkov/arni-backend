@@ -146,3 +146,6 @@ export class UsageParser {
 export function openRouterGenerationId(value: unknown) {
 	return typeof value === 'string' && /^gen-[a-zA-Z0-9_-]{1,190}$/.test(value) ? value : undefined;
 }
+
+/** Set on a failed response when AWS answered with an error or was never called, so there is nothing to pay for. */
+export const NOT_BILLED_HEADER = 'X-Llm-Not-Billed';

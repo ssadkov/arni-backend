@@ -13,7 +13,7 @@ import {
 import { decodeScreenshot, screenshotCount, supportsScreenshots } from './vision';
 import { BudgetError } from '@/lib/budget';
 import { BEDROCK_MAX_OUTPUT_TOKENS, modelCapabilities } from './modelCapabilities';
-import { usageCostMicros, type ReportedUsage } from '../budgetPolicy';
+import { NOT_BILLED_HEADER, usageCostMicros, type ReportedUsage } from '../budgetPolicy';
 
 type CatalogPrice = { inputPerMillion: number | null; outputPerMillion: number | null };
 
@@ -428,14 +428,16 @@ function providerHeaders(modelId: string): Headers {
 function failure(error: unknown): Response {
 	const message = error instanceof Error ? error.message : 'Bedrock request failed';
 	const awsStatus = (error as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode;
+	// A timeout or a lost connection carries no AWS error status: the model may have run.
+	const notBilled = error instanceof BudgetError || awsStatus !== undefined && awsStatus >= 400 && awsStatus !== 408;
 	return Response.json({ error: { message, code: error instanceof BudgetError ? error.code : 'bedrock_error' } },
-		{ status: error instanceof BudgetError ? error.status : awsStatus && awsStatus >= 400 && awsStatus < 500 ? awsStatus : 502 });
+		{ headers: notBilled ? { [NOT_BILLED_HEADER]: '1' } : undefined, status: error instanceof BudgetError ? error.status : awsStatus && awsStatus >= 400 && awsStatus < 500 ? awsStatus : 502 });
 }
 
 export async function completeWithBedrock(rawBody: unknown, forcedModelId?: string, price?: CatalogPrice | null): Promise<Response> {
 	const body = (rawBody ?? {}) as ChatBody;
 	if (!bearerToken()) {
-		return Response.json({ error: 'AWS_BEARER_TOKEN_BEDROCK is not configured' }, { status: 500 });
+		return Response.json({ error: 'AWS_BEARER_TOKEN_BEDROCK is not configured' }, { status: 500, headers: { [NOT_BILLED_HEADER]: '1' } });
 	}
 
 	try {
