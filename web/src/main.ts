@@ -15,7 +15,7 @@ const PENDING_BILLING_KEY = 'arni.web.billingSection';
 type Chat = { id: string; title: string; updatedAt: string };
 type Hit = { title: string; url: string; snippet: string };
 type ImageRef = { id: string; mediaType: string; preview?: string };
-type Message = { id: string; role: string; text: string; status: string; sources: Hit[]; images: ImageRef[] };
+type Message = { id: string; role: string; text: string; status: string; sources: Hit[]; images: ImageRef[]; servedModel?: string };
 type Attachment = { file: File; preview: string; id?: string };
 type ChatDraft = { text: string; attachment: Attachment | null; imageMode: boolean };
 type ChatAction = 'messages' | 'images' | 'background';
@@ -26,6 +26,8 @@ type ChatView = {
   title: string;
   draft: ChatDraft;
   messages: Message[];
+  /** Substitute models by reply id. Kept for this visit only: the server does not store them. */
+  servedModels: Map<string, string>;
   pending: PendingTurn | null;
   loading: boolean;
   unread: boolean;
@@ -544,6 +546,12 @@ function bonusSummary() {
   if (!budget.enabled) return 'приостановлен';
   const date = new Date(bonus.expiresAt).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', timeZone: 'Asia/Almaty' });
   return `${money(bonus.balanceMicros)} из ${money(bonus.grantedMicros)} · до ${date} включительно`;
+}
+
+/** The substitute can be a reserve model that is not in the picker; then its id is shown. */
+function servedModelName(id: string) {
+  const model = models.find(item => item.id === id);
+  return model ? modelName(model) : id;
 }
 
 function modelName(model: Model) {
@@ -1076,6 +1084,8 @@ function paintMessages(followLatest = true) {
     const links = message.sources?.filter(hit => /^https?:\/\//i.test(hit.url));
     const sources = links?.length ? `<ol class="sources">${links.map(hit => `<li><a href="${escapeHtml(hit.url)}" target="_blank" rel="noreferrer">${escapeHtml(hit.title)}</a></li>`).join('')}</ol>` : '';
     const copy = message.text ? `<button class="icon-button copy-button" type="button" data-copy-index="${index}" aria-label="Копировать сообщение" title="Копировать сообщение">${icon('copy')}</button>` : '';
+    const served = message.servedModel ?? activeChat.servedModels.get(message.id);
+    const substitute = served ? `<p class="muted">Выбранная модель сейчас недоступна, ответила ${escapeHtml(servedModelName(served))}.</p>` : '';
     const pending = activeChat.pending;
     const liveReply = pending?.reply === message;
     const activity = pending?.action === 'images' ? 'Создаём изображение…' : pending?.action === 'background' ? 'Убираем фон…' : 'Арни печатает…';
@@ -1083,7 +1093,7 @@ function paintMessages(followLatest = true) {
     return `<article class="bubble${user ? ' user' : ''}" aria-labelledby="message-author-${index}">
       <div class="message-header"><span id="message-author-${index}">${author}</span>${copy}</div>
       <div class="message-text"${liveReply ? ' data-live-reply' : ''}>${content}</div>
-      ${images}${sources}${message.status === 'incomplete' ? '<p class="muted">Ответ оборвался.</p>' : ''}
+      ${images}${sources}${substitute}${message.status === 'incomplete' ? '<p class="muted">Ответ оборвался.</p>' : ''}
     </article>`;
   }).join('');
   thread.querySelectorAll<HTMLImageElement>('img[data-image]').forEach(image => {
@@ -1279,7 +1289,7 @@ function createChatView(id = '', title = ''): ChatView {
   return {
     key: id || `draft-${++nextDraftId}`, id, title: title === 'Новый чат' ? '' : title,
     draft: { text: '', attachment: null, imageMode: false },
-    messages: [], pending: null, loading: false, unread: false, status: { text: '', error: false },
+    messages: [], servedModels: new Map(), pending: null, loading: false, unread: false, status: { text: '', error: false },
   };
 }
 
@@ -1533,6 +1543,8 @@ async function submitTurn(chat: ChatView, action: ChatAction, text: string, prep
       if (result.imageId) { reply.images = [{ id: result.imageId, mediaType: 'image/png' }]; }
     }
     chat.messages = await readChat(chatId, requestToken);
+    const answer = chat.messages.at(-1);
+    if (reply.servedModel && answer?.role === 'assistant') { chat.servedModels.set(answer.id, reply.servedModel); }
   } catch (error) {
     // The history can already contain the turn even if the HTTP response was lost.
     const history = submitted && requestToken === token ? await readChat(chat.id, requestToken).catch(() => null) : null;
@@ -1571,7 +1583,7 @@ async function streamReply(chat: ChatView, body: ReadableStream<Uint8Array>, dra
       if (!trimmed.startsWith('data:') || trimmed === 'data: [DONE]') {
         continue;
       }
-      let event: { choices?: Array<{ delta?: { content?: string } }>; arni_sources?: Hit[]; error?: { message?: string } };
+      let event: { choices?: Array<{ delta?: { content?: string } }>; arni_sources?: Hit[]; arni_served_model?: string; error?: { message?: string } };
       try {
         event = JSON.parse(trimmed.slice(5));
       } catch {
@@ -1582,6 +1594,7 @@ async function streamReply(chat: ChatView, body: ReadableStream<Uint8Array>, dra
         throw new Error(event.error.message || 'Ответ оборвался.');
       }
       draft.sources = event.arni_sources ?? draft.sources;
+      draft.servedModel = event.arni_served_model ?? draft.servedModel;
       draft.text += event.choices?.[0]?.delta?.content || '';
     }
     if (chat === activeChat && draft.text) {
