@@ -84,6 +84,21 @@ export function nearPickerRow(row: NearRow, percent: number) {
 	};
 }
 
+type Message = { role?: unknown; content?: unknown };
+
+function messageText(content: unknown): string {
+	return Array.isArray(content) ? content.map(part => part?.text ?? '').join('\n') : typeof content === 'string' ? content : '';
+}
+
+/** Qwen refuses a second system message ("System message must be at the beginning"), so all of them become the first one. */
+export function singleSystemMessage(messages: unknown): unknown {
+	if (!Array.isArray(messages)) { return messages; }
+	const isSystem = (message: Message) => message?.role === 'system' || message?.role === 'developer';
+	const system = (messages as Message[]).filter(isSystem).map(message => messageText(message.content)).filter(Boolean).join('\n\n');
+	const rest = (messages as Message[]).filter(message => !isSystem(message));
+	return system ? [{ role: 'system', content: system }, ...rest] : rest;
+}
+
 export async function completeWithNear(body: Record<string, unknown>): Promise<Response> {
 	const model = nearModel(String(body.model));
 	const key = process.env.NEAR_AI_API_KEY;
@@ -92,7 +107,7 @@ export async function completeWithNear(body: Record<string, unknown>): Promise<R
 		method: 'POST',
 		// Without x-no-aliasing NEAR may answer with a newer snapshot than the one asked for.
 		headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}`, 'x-no-aliasing': 'true' },
-		body: JSON.stringify({ ...body, model: model.upstream }),
+		body: JSON.stringify({ ...body, messages: singleSystemMessage(body.messages), model: model.upstream }),
 	});
 	if ([401, 402, 403].includes(response.status)) {
 		// Our key or credit, not the user's session: a client would read a 401 as "sign in again".
