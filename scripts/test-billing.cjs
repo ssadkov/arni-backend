@@ -730,7 +730,10 @@ async function main() {
 		const model = near.NEAR_MODELS[0];
 		const make = (name, budget) => prisma.user.create({ data: { email: `near-${name}@billing-test.invalid`,
 			...(budget ? { budget: { create: { balanceMicros: 5_000_000, validUntil: new Date(Date.now() + 86_400_000), ...budget } } } : {}) } });
-		const [payer, planned, free, outsider] = await Promise.all([make('payer', {}), make('plan', { planId: 'entry' }), make('free'), make('outsider', {})]);
+		const [payer, planned, free, outsider] = await Promise.all([make('payer', {}), make('plan', { planId: 'entry', balanceMicros: 0 }), make('free'), make('outsider', {})]);
+		// Opened before NEAR joined the plans: the stored model list does not name it.
+		const period = await prisma.budgetWallet.create({ data: { userId: planned.id, kind: 'tariff_period', models: ['openai/gpt-6-luna'],
+			grantedMicros: 9_900_000, balanceMicros: 9_900_000, expiresAt: new Date(Date.now() + 86_400_000), fiveHourLimitMicros: 1_485_000, weeklyLimitMicros: 3_960_000 } });
 		process.env.NEAR_AI_API_KEY = 'mock-near-key';
 		process.env.NEAR_AI_ACCESS = [payer, planned, free].map(user => user.email).join(',');
 		await prisma.billingMarkup.update({ where: { id: 'global' }, data: { percent: 100 } });
@@ -760,8 +763,9 @@ async function main() {
 			assert.deepEqual(await Promise.all([payer, planned, free, outsider].map(listed)), [true, true, false, false]);
 			assert.deepEqual([await ask(free), await ask(outsider), calls], [400, 400, 0]);
 			assert.deepEqual([await ask(payer), await ask(planned)], [200, 200]);
-			// 500 fresh and 500 cached input tokens, 100 output: 150 + 3 + 120 micro-dollars, doubled by the markup.
-			assert.deepEqual([await balance(payer), await balance(planned)], [5_000_000 - 546, 5_000_000 - 546]);
+			// 500 fresh and 500 cached input tokens, 100 output: 150 + 3 + 120 micro-dollars, doubled by the markup, tripled on a plan.
+			const left = await prisma.budgetWallet.findUniqueOrThrow({ where: { id: period.id } });
+			assert.deepEqual([await balance(payer), await balance(planned), left.balanceMicros], [5_000_000 - 546, 0, 9_900_000 - 819]);
 			const log = await prisma.usageLog.findFirstOrThrow({ where: { userId: payer.id } });
 			assert.deepEqual([log.source, log.model, log.providerCostMicros, log.accounting, log.costBasis], ['near', model.id, 273, 'reported', 'catalog']);
 			console.error = () => {};

@@ -13,7 +13,7 @@ import { nearAllowed, nearCatalog } from '@/lib/llm/near';
 import { PAID_DEEPSEEK_MODEL } from '@/lib/llm/trialModel';
 import { webJson, webOptions } from '@/lib/webCors';
 import { webUser } from '@/lib/webSession';
-import { LAUNCH_MARKUP_PERCENT, PLAN_MODEL_LABELS, planAllowsModel, planMarkupPercent, plansForSale, planProductId, planRouterModels, tariffPlan, tariffsEnabled, type TariffPlan } from '@/lib/tariffs';
+import { LAUNCH_MARKUP_PERCENT, planAllowsModel, planMarkupPercent, planModelNames, plansForSale, planProductId, planRouterModels, tariffPlan, tariffsEnabled, type TariffPlan } from '@/lib/tariffs';
 import { planState, rollTariffIfElapsed } from '@/lib/tariffAccount';
 import { AMAZON_BONUS_KIND, TARIFF_PERIOD_KIND, amazonBonusEnabled, amazonBonusMicros } from '@/lib/tariffPeriod';
 
@@ -103,7 +103,7 @@ export async function GET(req: NextRequest) {
 			}),
 			...await openRouterTariffs(markups, rates.RUB, plan),
 			...(nearAllowed(user.email) ? await nearCatalog() : []).map(model => {
-				const percent = percentFromTable(markups, { source: 'near', model: model.id });
+				const percent = planMarkupPercent(plan, model.id) ?? percentFromTable(markups, { source: 'near', model: model.id });
 				const input = tokenPrice(model.inputPerMillion, percent);
 				const output = tokenPrice(model.outputPerMillion, percent);
 				return { id: model.id, name: model.name, provider: 'NEAR AI', input: input.text, output: output.text, inputAmount: input.amount, outputAmount: output.amount };
@@ -126,12 +126,12 @@ export async function GET(req: NextRequest) {
 			plansOpen: tariffsEnabled(),
 			plans: tariffsEnabled() ? plansForSale().map(item => ({
 				id: item.id, title: item.title, monthRub: item.monthKopecks / 100, yearRub: item.yearKopecks / 100,
-				models: item.models.map(id => PLAN_MODEL_LABELS[id] || id),
+				models: planModelNames(item, nearAllowed(user.email)),
 				imageQualities: [...item.imageQualities],
 				amazonBonusRub: amazonBonusEnabled() ? Math.round(amazonBonusMicros(item.monthKopecks / 100, item.monthKopecks)) : 0,
 				month: Boolean(planProductId(item.id, 'month')), year: Boolean(planProductId(item.id, 'year')),
 			})) : [],
-			plan: plan && budget ? planState(plan, budget, planWallets, now, amazonModels) : null,
+			plan: plan && budget ? planState(plan, budget, planWallets, now, amazonModels, nearAllowed(user.email)) : null,
 		});
 	} catch (error) {
 		const known = error instanceof BudgetError;

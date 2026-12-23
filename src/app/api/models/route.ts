@@ -56,7 +56,8 @@ export async function GET(req: NextRequest) {
 			trial = trialAllowed(user.email);
 			markups = managed || trial ? await markupTable() : markups;
 			if (managed && nearAllowed(user.email)) {
-				near = (await nearCatalog()).map(row => nearPickerRow(row, percentFromTable(markups, { source: 'near', model: row.id })));
+				const nearPlan = user.budget?.planId ? tariffPlan(user.budget.planId) : null;
+				near = (await nearCatalog()).map(row => nearPickerRow(row, planMarkupPercent(nearPlan, row.id) ?? percentFromTable(markups, { source: 'near', model: row.id })));
 			}
 			if (managed) {
 				const now = new Date();

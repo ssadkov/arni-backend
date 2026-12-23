@@ -1,3 +1,4 @@
+import { NEAR_MODELS, nearModel } from './llm/near';
 /** Personal plans for the January 2027 sale. Company seats are not in this build. */
 
 export const PERIOD_DAYS = 30;
@@ -136,7 +137,12 @@ export function periodWindows(periodMicros: number): { fiveHourMicros: number; w
 }
 
 export function planAllowsModel(plan: TariffPlan, modelId: string): boolean {
-	return plan.models.includes(modelId);
+	return plan.models.includes(modelId) || nearModel(modelId) != null;
+}
+
+/** Names for the plan cards. Every plan covers the NEAR models, but they are named only to accounts that can open them. */
+export function planModelNames(plan: TariffPlan, nearOpen: boolean): string[] {
+	return [...plan.models.map(id => PLAN_MODEL_LABELS[id] || id), ...(nearOpen ? NEAR_MODELS.map(model => model.name) : [])];
 }
 
 export function planAllowsImageQuality(plan: TariffPlan, quality: ImageQuality): boolean {

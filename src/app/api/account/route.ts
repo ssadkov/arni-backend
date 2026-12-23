@@ -3,6 +3,7 @@ import { decryptJWT } from '@/lib/jwt';
 import prisma from '@/lib/prisma';
 import { accountPayload } from '@/lib/freeSteps';
 import { budgetSnapshot } from '@/lib/budget';
+import { nearAllowed } from '@/lib/llm/near';
 import { readDeepSeekBonus } from '@/lib/deepSeekBonus';
 import { readAmazonBonusModelLabels } from '@/lib/amazonBonusModels';
 import { contestPrizeState, readContestPrize } from '@/lib/contestPrize';
@@ -62,7 +63,7 @@ export async function GET(req: NextRequest) {
 		: [];
 	const amazonActive = planWallets.some(item => item.kind === AMAZON_BONUS_KIND && item.balanceMicros > 0 && now < item.expiresAt);
 	const amazonModels = amazonActive ? await readAmazonBonusModelLabels(userId) : undefined;
-	const currentPlan = planDef && budget ? planState(planDef, budget, planWallets, now, amazonModels) : null;
+	const currentPlan = planDef && budget ? planState(planDef, budget, planWallets, now, amazonModels, nearAllowed(user.email)) : null;
 	// Desktop tokens don't record the sign-in provider. Show it only for an unambiguous linked identity.
 	const authProvider = user.identities.length === 1 ? user.identities[0].provider : null;
 	return NextResponse.json({ user: {
