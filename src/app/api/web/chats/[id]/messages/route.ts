@@ -38,13 +38,13 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
 		}
 		if ('text' in turn && typeof turn.text === 'string') {
 			const encoder = new TextEncoder();
-			const payload = `data: ${JSON.stringify({ choices: [{ delta: { content: turn.text } }], arni_sources: turn.sources })}\n\ndata: [DONE]\n\n`;
+			const payload = `data: ${JSON.stringify({ choices: [{ delta: { content: turn.text } }], arni_sources: turn.sources, arni_served_model: turn.servedModel })}\n\ndata: [DONE]\n\n`;
 			return new Response(encoder.encode(payload), { headers: streamHeaders(req) });
 		}
 		if (!('stream' in turn) || !turn.stream) {
 			return webJson(req, { error: { message: 'Не удалось получить ответ.' } }, 502);
 		}
-		const sources = turn.sources;
+		const { sources, servedModel } = turn;
 		let saved = false;
 		const reader = turn.stream.getReader();
 		const decoder = new TextDecoder();
@@ -53,8 +53,8 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
 		const stream = new ReadableStream({
 			start(controller) {
 				const encoder = new TextEncoder();
-				if (sources.length) {
-					controller.enqueue(encoder.encode(`data: ${JSON.stringify({ arni_sources: sources })}\n\n`));
+				if (sources.length || servedModel) {
+					controller.enqueue(encoder.encode(`data: ${JSON.stringify({ arni_sources: sources, arni_served_model: servedModel })}\n\n`));
 				}
 				const pump = async () => {
 					try {

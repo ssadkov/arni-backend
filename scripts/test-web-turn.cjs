@@ -18,6 +18,7 @@ const calls = [];
 const searches = [];
 const saved = [];
 let configured = true;
+let servedModel = '';
 let responses = [];
 const hit = { title: 'Example author', url: 'https://example.com/author', snippet: 'Source facts with exact identifier 12345.' };
 const streamText = 'data: {"choices":[{"delta":{"content":"Author from the search results."}}]}\n\ndata: [DONE]\n\n';
@@ -39,16 +40,17 @@ const mocks = {
 	'@/app/api/chat/completions/route': { POST: async req => {
 		const body = await req.json();
 		calls.push(body);
+		const served = servedModel ? { 'X-Arni-Served-Model': servedModel } : {};
 		if (!body.stream) {
 			assert.ok(responses.length, 'unexpected extra tool request');
-			return Response.json(responses.shift());
+			return Response.json(responses.shift(), { headers: served });
 		}
 		const { toConverse } = require('../src/lib/llm/bedrock.ts');
 		const converted = toConverse(body, model);
 		assert.equal(converted.toolConfig, undefined);
 		assert.ok(converted.messages.every(message => message.content.every(block => !block.toolUse && !block.toolResult)),
 			'Bedrock final answer without toolConfig must contain no protocol tool blocks');
-		return new Response(streamText, { headers: { 'Content-Type': 'text/event-stream' } });
+		return new Response(streamText, { headers: { 'Content-Type': 'text/event-stream', ...served } });
 	} },
 };
 const load = Module._load;
@@ -62,7 +64,7 @@ function searchResponse(ids) {
 		id, type: 'function', function: { name: 'web_search', arguments: JSON.stringify({ query: `author ${id}` }) },
 	})) } }] };
 }
-function reset() { calls.length = 0; searches.length = 0; saved.length = 0; configured = true; responses = []; }
+function reset() { calls.length = 0; searches.length = 0; saved.length = 0; configured = true; servedModel = ''; responses = []; }
 let passed = 0;
 async function check(name, run) { reset(); await run(); passed++; console.log(`PASS ${name}`); }
 
@@ -111,6 +113,22 @@ async function main() {
 		assert.equal(calls.length, 1);
 		assert.deepEqual(calls[0].messages, [{ role: 'user', content: 'Find authors about coding.' }]);
 		assert.deepEqual(result.sources, []);
+	});
+	await check('no request carries tool_choice, which some free models refuse', async () => {
+		responses = [searchResponse(['one', 'two'])];
+		await new Response((await runTurn('mock-token', 'user', 'chat', model)).stream).text();
+		assert.equal(calls.length, 2);
+		assert.ok(calls[0].tools.length && calls.every(body => !('tool_choice' in body)));
+	});
+	await check('a substitute model is reported for direct and streamed answers, and only then', async () => {
+		const direct = () => { responses = [{ choices: [{ message: { content: 'Hi.' } }] }]; return runTurn('mock-token', 'user', 'chat', model); };
+		assert.equal((await direct()).servedModel, undefined);
+		servedModel = 'liquid/lfm-3-1.7b:free';
+		assert.equal((await direct()).servedModel, servedModel);
+		configured = false;
+		const streamed = await runTurn('mock-token', 'user', 'chat', model);
+		await new Response(streamed.stream).text();
+		assert.equal(streamed.servedModel, servedModel);
 	});
 	await check('the final answer can be extracted from real SSE packets', () => {
 		assert.equal(textFromSse(streamText), 'Author from the search results.');

@@ -94,6 +94,11 @@ async function callModel(token: string, chatId: string, body: Record<string, unk
 	}));
 }
 
+/** The model that answered in place of the picked one, or undefined when the picked model answered. */
+function substituteModel(response: Response) {
+	return response.headers.get('X-Arni-Served-Model') || undefined;
+}
+
 function searchQuery(raw: string | undefined) {
 	try {
 		const parsed = JSON.parse(raw || '{}') as { query?: unknown };
@@ -126,7 +131,7 @@ function finalAnswerMessages(messages: ChatMessage[]): ChatMessage[] {
 
 /**
  * Without this the free models answer news questions from memory ("I have no access to fresh news"),
- * because tool_choice is only 'auto'. Sent with the tool-enabled calls, dropped from the final no-tool answer.
+ * because calling a tool is optional. Sent with the tool-enabled calls, dropped from the final no-tool answer.
  */
 const SEARCH_GUIDANCE: ChatMessage = {
 	role: 'system',
@@ -216,11 +221,14 @@ export async function runTurn(token: string, userId: string, chatId: string, mod
 	const messages = await modelMessages(userId, chatId, memory?.text ?? '');
 	const sources: WebSearchHit[] = [];
 	let settledText: string | null = null;
+	let servedModel: string | undefined;
 	if (searchConfigured()) {
 		let used = 0;
 		messages.unshift(SEARCH_GUIDANCE);
 		while (used < SEARCH_LIMIT) {
-			const response = await callModel(token, chatId, { model, messages, tools: [SEARCH_TOOL], tool_choice: 'auto', stream: false });
+			// No tool_choice: 'auto' is the default, and OpenRouter refuses free models that do not list the parameter
+			// (Flint 1.1 answered the desktop apps and gave the web chat only 404s, 2026-12-23).
+			const response = await callModel(token, chatId, { model, messages, tools: [SEARCH_TOOL], stream: false });
 			const payload = await response.json().catch(() => null);
 			if (!response.ok) {
 				return { error: payload || { error: { message: 'Модель отклонила запрос.' } }, status: response.status };
@@ -229,6 +237,7 @@ export async function runTurn(token: string, userId: string, chatId: string, mod
 			const calls = (message?.tool_calls ?? []).filter(call => call.function?.name === 'web_search');
 			if (!calls.length) {
 				settledText = assistantText(payload);
+				servedModel = substituteModel(response);
 				break;
 			}
 			const batch = calls.slice(0, SEARCH_LIMIT - used);
@@ -244,14 +253,14 @@ export async function runTurn(token: string, userId: string, chatId: string, mod
 	}
 	if (settledText != null) {
 		await saveAssistant(chatId, settledText, 'complete', sources);
-		return { text: settledText, sources };
+		return { text: settledText, sources, servedModel };
 	}
 	const upstream = await callModel(token, chatId, { model, messages: finalAnswerMessages(messages.filter(message => message !== SEARCH_GUIDANCE)), stream: true });
 	if (!upstream.ok || !upstream.body) {
 		const payload = await upstream.json().catch(() => null);
 		return { error: payload || { error: { message: 'Не удалось получить ответ.' } }, status: upstream.status };
 	}
-	return { stream: upstream.body, sources };
+	return { stream: upstream.body, sources, servedModel: substituteModel(upstream) };
 }
 
 export async function saveAssistant(chatId: string, text: string, status: 'complete' | 'incomplete', sources: WebSearchHit[]) {

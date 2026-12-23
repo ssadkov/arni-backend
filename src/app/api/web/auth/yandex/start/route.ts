@@ -19,6 +19,8 @@ export function GET(req: NextRequest) {
 	url.searchParams.set('client_id', clientId);
 	url.searchParams.set('redirect_uri', redirectUri);
 	url.searchParams.set('state', state);
+	// Without this Yandex silently signs in the account the browser already uses, and it cannot be changed.
+	url.searchParams.set('force_confirm', 'yes');
 	const response = new Response(null, { status: 302, headers: { Location: url.toString() } });
 	response.headers.append('Set-Cookie', oauthCookie(state, 'yandex', req.nextUrl.protocol === 'https:', requestedReturnOrigin(req)));
 	return response;
