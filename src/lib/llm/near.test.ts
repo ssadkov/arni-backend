@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { completeWithNear, isNearId, NEAR_MODELS, nearAllowed, nearPickerRow, parseNearCatalog } from './near.ts';
+import { completeWithNear, isNearId, NEAR_MODELS, nearAllowed, nearPickerRow, parseNearCatalog, singleSystemMessage } from './near.ts';
 
 const [deepSeek, qwen] = NEAR_MODELS;
 const listed = { id: deepSeek.upstream, context_length: 1_048_576, input_modalities: ['text', 'image'],
@@ -33,20 +33,30 @@ test('the catalog uses live prices and drops models without one', () => {
 	assert.deepEqual([Number(picker.pricing.prompt), Number(picker.pricing.completion), picker.arni_free], [0.0000006, 0.0000024, false]);
 });
 
+test('every system message is joined into one at the start, the rest keeps its order', () => {
+	const user = { role: 'user', content: 'hi' };
+	const call = { role: 'assistant', content: null, tool_calls: [{ id: '1' }] };
+	const result = { role: 'tool', tool_call_id: '1', content: 'done' };
+	assert.deepEqual(singleSystemMessage([{ role: 'system', content: 'rules' }, { role: 'system', content: [{ type: 'text', text: 'memory' }] }, user, call, result, { role: 'developer', content: 'late' }]),
+		[{ role: 'system', content: 'rules\n\nmemory\n\nlate' }, user, call, result]);
+	assert.deepEqual(singleSystemMessage([user]), [user]);
+});
+
 test('requests go to the exact upstream snapshot, and a refused key never looks like an expired session', async () => {
 	const originalFetch = globalThis.fetch;
 	const originalError = console.error;
 	console.error = () => {};
 	try {
 		await withEnv({ NEAR_AI_API_KEY: 'k' }, async () => {
-			let sent: { model?: string } = {};
+			let sent: { model?: string; messages?: unknown } = {};
 			let status = 200;
 			globalThis.fetch = async (_url, init) => {
 				sent = JSON.parse(String(init?.body));
 				assert.equal(new Headers(init?.headers).get('x-no-aliasing'), 'true');
 				return new Response('{}', { status });
 			};
-			const answer = await completeWithNear({ model: deepSeek.id, messages: [] });
+			const answer = await completeWithNear({ model: deepSeek.id, messages: [{ role: 'system', content: 'a' }, { role: 'system', content: 'b' }] });
+			assert.deepEqual(sent.messages, [{ role: 'system', content: 'a\n\nb' }]);
 			assert.deepEqual([sent.model, answer.status, answer.headers.get('X-Llm-Model')], [deepSeek.upstream, 200, deepSeek.id]);
 			for (status of [401, 402, 403]) { assert.equal((await completeWithNear({ model: deepSeek.id })).status, 503); }
 			status = 429;
