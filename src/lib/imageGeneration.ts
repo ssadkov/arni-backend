@@ -16,6 +16,7 @@ import {
 	sunburstSize,
 	type ImageFunding as OfferFunding,
 } from './imageOffers';
+import { englishImagePrompt, TRANSLATED_PROMPT_LIMIT, TRANSLATION_FAILURES_PER_DAY } from './imagePrompt';
 import { openAiImagePng, type OpenAiImageReference } from './imageOpenai';
 import {
 	BACKGROUND_REMOVAL,
@@ -121,6 +122,18 @@ export async function imageAccess(userId: string) {
 	};
 }
 
+/** Pictures that take a place in the free weekly quota; failed ones do not. */
+function usedFreeImages(userId: string, since: Date) {
+	return { userId, model: IMAGE_MODEL, status: { in: ['pending', 'succeeded'] }, createdAt: { gte: since } };
+}
+
+/** What is left of the free weekly quota, or null for an account that pays for pictures or has no free offer. */
+export async function freeImagesLeft(userId: string, access: { enabled: boolean; paid: boolean; plan: TariffPlan | null }) {
+	if (!access.enabled || access.paid || access.plan) { return null; }
+	const used = await prisma.mediaGeneration.count({ where: usedFreeImages(userId, freeImageWeekStart(new Date())) });
+	return { remaining: Math.max(0, FREE_CORE_WEEKLY_LIMIT - used), limit: FREE_CORE_WEEKLY_LIMIT };
+}
+
 export function imageRequest(body: unknown): ImageRequestInput {
 	const input = body as Record<string, unknown>;
 	if (!input || typeof input.prompt !== 'string' || !input.prompt.trim() || input.prompt.length > 10_000
@@ -195,8 +208,8 @@ type ImageJob = {
 	quality?: ImageQuality;
 	reference?: OpenAiImageReference;
 	freeQuota?: { since: Date; limit: number };
-	/** Refuses the request once the feature is known to be on, before any money is reserved. */
-	validate?: () => void;
+	/** The description must be turned into English first. Done after the quota or money is reserved. */
+	translatePrompt?: boolean;
 };
 
 /** `chatId` attributes the charge to the desktop chat, so its cost shows in "Последний чат". */
@@ -245,6 +258,10 @@ export async function generateImage(userId: string, requestKey: string, body: un
 	if (!access.paid && funding !== 'free') {
 		throw new BudgetError('image_budget_required', 'Эта картинка платная. На бесплатном доступе можно сделать 3 простые картинки в неделю.', 403);
 	}
+	const translatePrompt = promptHasUnsupportedScript(input.prompt);
+	if (translatePrompt && input.prompt.length > TRANSLATED_PROMPT_LIMIT) {
+		throw new BudgetError('image_prompt_too_long', `Описание на русском должно быть не длиннее ${TRANSLATED_PROMPT_LIMIT} символов.`, 400);
+	}
 	return runImageJob(userId, requestKey, {
 		model: card.id,
 		modelName: card.modelName,
@@ -255,16 +272,7 @@ export async function generateImage(userId: string, requestKey: string, body: un
 		payload: invokePayload(card, input),
 		funding,
 		freeQuota: funding === 'free' ? { since: freeImageWeekStart(new Date()), limit: FREE_CORE_WEEKLY_LIMIT } : undefined,
-		validate: () => {
-			// Stability rejects Cyrillic prompts before billing us a useful image; stop before reserve/InvokeModel.
-			if (promptHasUnsupportedScript(input.prompt)) {
-				throw new BudgetError(
-					'image_prompt_language',
-					'Модели Stability сейчас отклоняют описание на русском. Перепишите prompt на английском — тогда генерация пройдёт без лишнего списания.',
-					400,
-				);
-			}
-		},
+		translatePrompt,
 	}, chatId, reportedClient);
 }
 
@@ -309,7 +317,6 @@ async function runImageJob(userId: string, requestKey: string, job: ImageJob, ch
 	if (!imagesOn || !providerReady) {
 		throw new BudgetError('image_generation_disabled', 'Генерация изображений пока не включена. Администратору нужно активировать модели и настроить backend.', 503);
 	}
-	job.validate?.();
 	// Paid pictures need a budget row. The free Core quota does not.
 	if (job.funding !== 'free' && !await prisma.accountBudget.findUnique({ where: { userId } })) {
 		throw new BudgetError('image_budget_required', 'Для работы с изображениями пополните баланс в аккаунте.', 403);
@@ -317,10 +324,18 @@ async function runImageJob(userId: string, requestKey: string, job: ImageJob, ch
 	let row;
 	try {
 		row = await prisma.$transaction(async tx => {
+			if (job.freeQuota || job.translatePrompt) { await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE`; }
+			if (job.translatePrompt) {
+				const wasted = await tx.mediaGeneration.count({
+					where: { userId, status: { in: ['pending', 'failed'] }, createdAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) } },
+				});
+				if (wasted >= TRANSLATION_FAILURES_PER_DAY) {
+					throw new BudgetError('image_translation_limit', 'Слишком много неудачных картинок за сутки. Напишите описание на английском или попробуйте завтра.', 429);
+				}
+			}
 			if (job.freeQuota) {
-				await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
 				const used = await tx.mediaGeneration.count({
-					where: { userId, model: job.model, status: { in: ['pending', 'succeeded'] }, createdAt: { gte: job.freeQuota.since } },
+					where: usedFreeImages(userId, job.freeQuota.since),
 				});
 				if (used >= job.freeQuota.limit) {
 					throw new BudgetError('free_image_quota', 'Бесплатные картинки на эту неделю закончились: 3 простые картинки за 7 дней.', 429);
@@ -364,6 +379,8 @@ async function runImageJob(userId: string, requestKey: string, job: ImageJob, ch
 			dispatched = true;
 			raw = await openAiImagePng({ prompt: job.payload.prompt, quality: job.quality ?? 'medium', size: job.payload.size, reference: job.reference });
 		} else {
+			// A failed translation is not a dispatched picture: the reserve and the free place are returned.
+			const payload = job.translatePrompt ? { ...job.payload, prompt: await englishImagePrompt(job.payload.prompt) } : job.payload;
 			// No SDK retries: an ambiguous timeout can still be a billed invocation.
 			const runtime = client(IMAGE_REGION, 1, process.env.AWS_BEARER_TOKEN_BEDROCK_IMAGES);
 			dispatched = true;
@@ -371,7 +388,7 @@ async function runImageJob(userId: string, requestKey: string, job: ImageJob, ch
 				modelId: job.model,
 				contentType: 'application/json',
 				accept: 'application/json',
-				body: JSON.stringify(job.payload),
+				body: JSON.stringify(payload),
 			}), { abortSignal: AbortSignal.timeout(180_000) }).finally(() => runtime.destroy());
 			const data = JSON.parse(new TextDecoder().decode(output.body)) as {
 				images?: string[];
@@ -381,9 +398,7 @@ async function runImageJob(userId: string, requestKey: string, job: ImageJob, ch
 			const blocked = data.finish_reasons?.find(reason => reason != null) || null;
 			if (blocked != null || data.images?.length !== 1 || typeof data.images[0] !== 'string') {
 				const filter = typeof blocked === 'string' ? blocked : '';
-				const languageHint = /prompt/i.test(filter)
-					? ' Часто так бывает с неанглийским описанием — попробуйте английский prompt.'
-					: '';
+				const languageHint = /prompt/i.test(filter) ? ' Измените описание.' : '';
 				throw new BudgetError(
 					'image_filtered',
 					`Модель ${job.modelName} не вернула изображение${filter ? ` (${filter})` : ''}. Запрос не повторяется автоматически.${languageHint}`,

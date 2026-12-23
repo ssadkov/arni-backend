@@ -835,6 +835,7 @@ async function main() {
 			if (name === '@/lib/llm/openrouter') {
 				return { completeWithOpenRouter: async body => {
 					sent.push(body.model);
+					assert.equal(body.temperature, undefined, 'a model without temperature support must not receive it');
 					return Response.json({ id: 'gen-plan', choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
 						usage: { prompt_tokens: 100, completion_tokens: 5, cost: 0.0001 } });
 				} };
@@ -846,7 +847,7 @@ async function main() {
 		const ask = async (userId, model) => {
 			const response = await chat(new NextRequest('http://localhost/api/chat/completions', {
 				method: 'POST', headers: { Authorization: `Bearer ${await encryptJWT({ userId })}`, 'Content-Type': 'application/json' },
-				body: JSON.stringify({ model, messages: [{ role: 'user', content: 'plan check' }], stream: false }),
+				body: JSON.stringify({ model, messages: [{ role: 'user', content: 'plan check' }], stream: false, temperature: 0.2 }),
 			}));
 			const json = await response.json();
 			return [response.status, json.error?.code ?? null];
@@ -855,10 +856,11 @@ async function main() {
 		assert.deepEqual({
 			luna: await ask(buyer.id, 'openai/gpt-6-luna'),
 			sonnetNotInEntry: await ask(buyer.id, 'anthropic/claude-sonnet-5.5'),
+			solNotInEntry: await ask(buyer.id, 'openai/gpt-6.2-sol'),
 			outsiderLuna: await ask(outsider.id, 'openai/gpt-6-luna'),
 			sent,
 		}, {
-			luna: [200, null], sonnetNotInEntry: [403, 'paid_openrouter_disabled'], outsiderLuna: [403, 'paid_openrouter_disabled'],
+			luna: [200, null], sonnetNotInEntry: [403, 'paid_openrouter_disabled'], solNotInEntry: [403, 'paid_openrouter_disabled'], outsiderLuna: [403, 'paid_openrouter_disabled'],
 			sent: ['openai/gpt-6-luna'],
 		});
 		const after = (await prisma.budgetWallet.findUniqueOrThrow({ where: { userId_kind: { userId: buyer.id, kind: 'tariff_period' } } })).balanceMicros;
@@ -1048,7 +1050,12 @@ async function main() {
 			const payer = await make('payer');
 			await prisma.accountBudget.create({ data: { userId: payer.id, balanceMicros: 1, validUntil: new Date(Date.now() + 86_400_000) } });
 			assert.deepEqual([await listed(payer.id), await ask(payer.id)], [undefined, [200, 'openrouter', PICK]]);
-			const plan = days => hasPaidAccess({ planId: 'entry', balanceMicros: 0, paidUntil: new Date(Date.now() + days * 86_400_000) });
+			// An expired balance cannot pay for anything, so the account is served free and the money stays untouched.
+			await prisma.accountBudget.update({ where: { userId: payer.id }, data: { balanceMicros: 1_944_825, validUntil: new Date(Date.now() - 1000) } });
+			assert.deepEqual([Boolean(await listed(payer.id)), await ask(payer.id)], [true, [200, 'bedrock', null]]);
+			assert.equal((await prisma.accountBudget.findUniqueOrThrow({ where: { userId: payer.id } })).balanceMicros, 1_944_825);
+			await prisma.usageLog.deleteMany({ where: { userId: payer.id } });
+			const plan = days => hasPaidAccess({ planId: 'entry', balanceMicros: 0, validUntil: new Date(0), paidUntil: new Date(Date.now() + days * 86_400_000) });
 			assert.deepEqual([hasPaidAccess(null), plan(1), plan(-1)], [false, true, false]);
 			await prisma.usageLog.deleteMany({ where: { userId: racer.id } });
 			set({ FREE_BEDROCK_MAX_USERS: '2' });

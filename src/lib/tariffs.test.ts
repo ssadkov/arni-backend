@@ -18,18 +18,21 @@ test('entry sells DeepSeek, Luna and Haiku at the published prices', () => {
 	assert.equal(planAllowsImageQuality(entry, 'high'), false);
 });
 
-test('main adds Sonnet and Kimi, programmer adds Opus and Terra but is not for sale', () => {
+test('main adds Sonnet, Sol and Kimi, programmer adds Opus and Terra but is not for sale', () => {
 	const main = tariffPlan('main');
 	const programmer = tariffPlan('programmer');
 	assert.ok(main && programmer);
 	assert.equal(planAllowsModel(main, 'anthropic/claude-sonnet-5.5'), true);
+	assert.equal(planAllowsModel(main, 'openai/gpt-6.2-sol'), true);
+	assert.equal(planMarkupPercent(main, 'openai/gpt-6.2-sol'), LAUNCH_MARKUP_PERCENT);
 	assert.equal(planAllowsModel(main, 'moonshotai/kimi-k2.5'), true);
 	assert.equal(planAllowsModel(main, 'anthropic/claude-opus-5.5'), false);
 	assert.equal(programmer.forSale, false);
 	assert.equal(programmer.monthKopecks, 999_000);
 	assert.equal(programmer.yearKopecks, 9_990_000);
 	assert.equal(planAllowsModel(programmer, 'openai/gpt-5.6-terra'), true);
-	assert.equal(planAllowsModel(programmer, 'openai/gpt-5.6-sol-pro'), false);
+	assert.equal(planAllowsModel(programmer, 'openai/gpt-6.2-sol'), true);
+	assert.equal(planRouterModels(programmer).includes('openai/gpt-5.6-sol-pro'), false);
 	assert.deepEqual(plansForSale().map(plan => plan.id), ['entry', 'main']);
 });
 
@@ -45,7 +48,7 @@ test('tariffs stay hidden unless switched on, and plan holders get the plan and 
 		models: planRouterModels(entry),
 	}, {
 		hidden: [false, false, true],
-		models: ['deepseek/deepseek-v4.1-flash-1214', 'openai/gpt-6-luna', 'anthropic/claude-haiku-5.5', 'openai/gpt-5.6-sol-pro', 'moonshotai/kimi-k3.1-pro'],
+		models: ['deepseek/deepseek-v4.1-flash-1214', 'openai/gpt-6-luna', 'anthropic/claude-haiku-5.5', 'moonshotai/kimi-k3.1-pro'],
 	});
 });
 

@@ -24,7 +24,7 @@ export const IMAGE_MODELS: readonly ImageModelCard[] = [
 		id: 'stability.stable-image-core-v1:1',
 		name: 'Простые картинки',
 		modelName: 'Stable Image Core',
-		description: 'Быстро и дешево. Текст на изображении обычно нечитаемый. Описание лучше на английском.',
+		description: 'Быстро и дешево. Текст на изображении обычно нечитаемый. Описание можно писать на русском.',
 		purpose: 'simple',
 		costMicros: 40_000,
 		includeMode: false,
@@ -33,7 +33,7 @@ export const IMAGE_MODELS: readonly ImageModelCard[] = [
 		id: 'stability.sd3-5-large-v1:0',
 		name: 'Картинки с текстом',
 		modelName: 'Stable Diffusion 3.5 Large',
-		description: 'Дороже. Лучше пишет надписи вроде логотипов и заголовков. Описание лучше на английском.',
+		description: 'Дороже. Лучше пишет надписи вроде логотипов и заголовков. Описание можно писать на русском.',
 		purpose: 'text',
 		costMicros: 80_000,
 		includeMode: true,
@@ -95,7 +95,7 @@ export function imageCatalogPublic() {
 	};
 }
 
-/** Stability image models currently reject Cyrillic prompts (`Filter reason: prompt`). */
+/** Stability image models currently reject Cyrillic prompts (`Filter reason: prompt`), so they are translated first. */
 export function promptHasUnsupportedScript(prompt: string) {
 	return /[\u0400-\u04FF]/.test(prompt);
 }

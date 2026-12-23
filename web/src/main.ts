@@ -15,7 +15,7 @@ const PENDING_BILLING_KEY = 'arni.web.billingSection';
 type Chat = { id: string; title: string; updatedAt: string };
 type Hit = { title: string; url: string; snippet: string };
 type ImageRef = { id: string; mediaType: string; preview?: string };
-type Message = { id: string; role: string; text: string; status: string; sources: Hit[]; images: ImageRef[] };
+type Message = { id: string; role: string; text: string; status: string; sources: Hit[]; images: ImageRef[]; servedModel?: string };
 type Attachment = { file: File; preview: string; id?: string };
 type ChatDraft = { text: string; attachment: Attachment | null; imageMode: boolean };
 type ChatAction = 'messages' | 'images' | 'background';
@@ -26,6 +26,8 @@ type ChatView = {
   title: string;
   draft: ChatDraft;
   messages: Message[];
+  /** Substitute models by reply id. Kept for this visit only: the server does not store them. */
+  servedModels: Map<string, string>;
   pending: PendingTurn | null;
   loading: boolean;
   unread: boolean;
@@ -80,6 +82,8 @@ type ImageGenModel = {
   costMicros: number;
   supportsReference?: boolean;
 };
+/** Free weekly pictures; null when the account pays for them. */
+type FreeImages = { remaining: number; limit: number };
 type BackgroundRemoval = { name: string; costMicros: number };
 
 const app = document.querySelector<HTMLDivElement>('#app');
@@ -99,6 +103,7 @@ let imageModels: ImageGenModel[] = [];
 let imageGenEnabled: boolean | null = null;
 let imageGenDefault = '';
 let backgroundRemoval: BackgroundRemoval | null = null;
+let freeImages: FreeImages | null = null;
 let chatListRequest = 0;
 let chatsLoading = false;
 let chatsError = false;
@@ -195,7 +200,9 @@ async function refreshImageConfig() {
       default_model?: string;
       models?: ImageGenModel[];
       backgroundRemoval?: BackgroundRemoval;
+      freeImages?: FreeImages | null;
     };
+    freeImages = body.freeImages ?? null;
     backgroundRemoval = body.backgroundRemoval ?? null;
     imageGenEnabled = body.enabled === true;
     imageGenDefault = body.default_model || '';
@@ -204,6 +211,7 @@ async function refreshImageConfig() {
     imageGenEnabled = false;
     imageModels = [];
     backgroundRemoval = null;
+    freeImages = null;
   }
   if (document.querySelector('#composer')) {
     paintImageGenModels();
@@ -433,7 +441,7 @@ function limitsHtml() {
   const term = !budget ? '' : new Date(budget.validUntil).getUTCFullYear() >= 2099 ? 'без срока' : `до ${escapeHtml(budget.validUntil.slice(0, 10))}`;
   return `${prizeCardHtml(formatDate)}<div>${state}<dl>
     ${plan ? `<div><dt>Тариф</dt><dd>«${escapeHtml(plan.title)}» закончился ${escapeHtml(formatDate(plan.paidUntil))}</dd></div>` : ''}
-    ${budget && (!plan || budget.balanceMicros > 0) ? `<div><dt>${plan ? 'Доп. баланс' : 'Бюджет'}</dt><dd>${money(Math.max(0, budget.balanceMicros))} ${term}</dd></div>` : ''}
+    ${budget && (!plan || budget.balanceMicros > 0) ? `<div><dt>${plan ? 'Доп. баланс' : 'Баланс'}</dt><dd>${money(Math.max(0, budget.balanceMicros))} ${term}</dd></div>` : ''}
     ${budget?.bonus ? `<div><dt>Бонус DeepSeek</dt><dd>${escapeHtml(bonusSummary())}</dd></div>` : ''}
     ${budget?.bonus && activeBonus(budget.bonus) && budget.enabled
       ? `<div><dt>Доступно из бонуса</dt><dd>${money(budget.bonus.fiveHour.remainingMicros)} на 5 ч · ${money(budget.bonus.weekly.remainingMicros)} на неделю</dd></div>
@@ -544,6 +552,12 @@ function bonusSummary() {
   if (!budget.enabled) return 'приостановлен';
   const date = new Date(bonus.expiresAt).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', timeZone: 'Asia/Almaty' });
   return `${money(bonus.balanceMicros)} из ${money(bonus.grantedMicros)} · до ${date} включительно`;
+}
+
+/** The substitute can be a reserve model that is not in the picker; then its id is shown. */
+function servedModelName(id: string) {
+  const model = models.find(item => item.id === id);
+  return model ? modelName(model) : id;
 }
 
 function modelName(model: Model) {
@@ -664,7 +678,7 @@ function renderApp() {
               <button id="send" class="primary send-button" type="submit" aria-label="Отправить">${icon('send')}<span>Отправить</span></button>
             </div>
             <div id="image-gen-picker" class="image-gen-picker" hidden>
-              <p class="image-gen-hint muted">Выберите модель и проверьте цену. Для референса прикрепите PNG или JPEG через «+» и выберите «Точные картинки».</p>
+              <p id="image-gen-hint" class="image-gen-hint muted"></p>
               <div id="image-gen-options" class="image-gen-options" role="radiogroup" aria-label="Модель изображения"></div>
             </div>
             <p id="status" class="composer-status" role="status" hidden></p>
@@ -690,6 +704,10 @@ function renderApp() {
         <form method="dialog"><button class="icon-button" aria-label="Закрыть">${icon('close')}</button></form>
       </div>
       <div class="account-content">
+        <div class="account-identity">
+          <span class="account-email">${escapeHtml(account?.email || '')}</span>
+          <button id="sign-out" type="button">Выйти</button>
+        </div>
         <div class="limits" id="limits">${limitsHtml()}</div>
         <div class="account-actions">
           <button id="show-plan" type="button" class="accent">Тариф</button>
@@ -700,10 +718,6 @@ function renderApp() {
           <button id="show-payments" type="button">Пополнения</button>
           <button id="show-tariffs" type="button">Цены моделей</button>
           <button id="show-memory" type="button">Память</button>
-        </div>
-        <div class="account-footer">
-          <span class="account-email">${escapeHtml(account?.email || '')}</span>
-          <button id="sign-out" type="button">Выйти</button>
         </div>
       </div>
     </dialog>
@@ -933,7 +947,7 @@ function paintModels() {
   const groups = [
     { title: prizeFunded ? 'Приз конкурса (бесплатно)' : 'Бонус Amazon (бесплатно)', models: matching.filter(amazonFunded) },
     { title: 'Бесплатные', models: matching.filter(model => model.arni_free === true) },
-    { title: hasActivePlan ? 'Модели тарифа' : 'Модели по бюджету', models: matching.filter(model => model.arni_free !== true && !amazonFunded(model)) },
+    { title: hasActivePlan ? 'Модели тарифа' : 'Платные модели', models: matching.filter(model => model.arni_free !== true && !amazonFunded(model)) },
   ];
   const bonus = account?.budget?.bonus;
   const showBonus = account?.budget?.enabled && bonus && activeBonus(bonus);
@@ -991,13 +1005,17 @@ function paintImageGenModels() {
   if (picker.hidden) {
     return;
   }
+  document.querySelector('#image-gen-hint')!.textContent = !freeImages
+    ? 'Выберите модель и проверьте цену. Для референса прикрепите PNG или JPEG через «+» и выберите «Точные картинки».'
+    : freeImages.remaining ? `Осталось бесплатных картинок: ${freeImages.remaining} из ${freeImages.limit} за 7 дней.`
+      : `Бесплатные картинки закончились: ${freeImages.limit} за 7 дней.`;
   if (!imageModels.length) {
     options.innerHTML = '<p class="muted">Загружаем модели изображений…</p>';
     return;
   }
   const current = selectedImageGenModel();
   options.innerHTML = imageModels.map(model => `<button type="button" class="image-gen-option" data-image-model="${escapeHtml(model.id)}" aria-pressed="${model.id === current}">
-    <span><strong>${escapeHtml(model.name)}</strong><small>${escapeHtml(model.modelName || model.id)} · ${money(model.costMicros)} · ${escapeHtml(model.description)}</small></span>
+    <span><strong>${escapeHtml(model.name)}</strong><small>${escapeHtml(model.modelName || model.id)} · ${freeImages ? 'бесплатно' : money(model.costMicros)} · ${escapeHtml(model.description)}</small></span>
     ${model.id === current ? icon('check') : ''}
   </button>`).join('');
   options.querySelectorAll<HTMLButtonElement>('[data-image-model]').forEach(button => button.addEventListener('click', () => {
@@ -1076,6 +1094,8 @@ function paintMessages(followLatest = true) {
     const links = message.sources?.filter(hit => /^https?:\/\//i.test(hit.url));
     const sources = links?.length ? `<ol class="sources">${links.map(hit => `<li><a href="${escapeHtml(hit.url)}" target="_blank" rel="noreferrer">${escapeHtml(hit.title)}</a></li>`).join('')}</ol>` : '';
     const copy = message.text ? `<button class="icon-button copy-button" type="button" data-copy-index="${index}" aria-label="Копировать сообщение" title="Копировать сообщение">${icon('copy')}</button>` : '';
+    const served = message.servedModel ?? activeChat.servedModels.get(message.id);
+    const substitute = served ? `<p class="muted">Выбранная модель сейчас недоступна, ответила ${escapeHtml(servedModelName(served))}.</p>` : '';
     const pending = activeChat.pending;
     const liveReply = pending?.reply === message;
     const activity = pending?.action === 'images' ? 'Создаём изображение…' : pending?.action === 'background' ? 'Убираем фон…' : 'Арни печатает…';
@@ -1083,7 +1103,7 @@ function paintMessages(followLatest = true) {
     return `<article class="bubble${user ? ' user' : ''}" aria-labelledby="message-author-${index}">
       <div class="message-header"><span id="message-author-${index}">${author}</span>${copy}</div>
       <div class="message-text"${liveReply ? ' data-live-reply' : ''}>${content}</div>
-      ${images}${sources}${message.status === 'incomplete' ? '<p class="muted">Ответ оборвался.</p>' : ''}
+      ${images}${sources}${substitute}${message.status === 'incomplete' ? '<p class="muted">Ответ оборвался.</p>' : ''}
     </article>`;
   }).join('');
   thread.querySelectorAll<HTMLImageElement>('img[data-image]').forEach(image => {
@@ -1279,7 +1299,7 @@ function createChatView(id = '', title = ''): ChatView {
   return {
     key: id || `draft-${++nextDraftId}`, id, title: title === 'Новый чат' ? '' : title,
     draft: { text: '', attachment: null, imageMode: false },
-    messages: [], pending: null, loading: false, unread: false, status: { text: '', error: false },
+    messages: [], servedModels: new Map(), pending: null, loading: false, unread: false, status: { text: '', error: false },
   };
 }
 
@@ -1533,6 +1553,8 @@ async function submitTurn(chat: ChatView, action: ChatAction, text: string, prep
       if (result.imageId) { reply.images = [{ id: result.imageId, mediaType: 'image/png' }]; }
     }
     chat.messages = await readChat(chatId, requestToken);
+    const answer = chat.messages.at(-1);
+    if (reply.servedModel && answer?.role === 'assistant') { chat.servedModels.set(answer.id, reply.servedModel); }
   } catch (error) {
     // The history can already contain the turn even if the HTTP response was lost.
     const history = submitted && requestToken === token ? await readChat(chat.id, requestToken).catch(() => null) : null;
@@ -1571,7 +1593,7 @@ async function streamReply(chat: ChatView, body: ReadableStream<Uint8Array>, dra
       if (!trimmed.startsWith('data:') || trimmed === 'data: [DONE]') {
         continue;
       }
-      let event: { choices?: Array<{ delta?: { content?: string } }>; arni_sources?: Hit[]; error?: { message?: string } };
+      let event: { choices?: Array<{ delta?: { content?: string } }>; arni_sources?: Hit[]; arni_served_model?: string; error?: { message?: string } };
       try {
         event = JSON.parse(trimmed.slice(5));
       } catch {
@@ -1582,6 +1604,7 @@ async function streamReply(chat: ChatView, body: ReadableStream<Uint8Array>, dra
         throw new Error(event.error.message || 'Ответ оборвался.');
       }
       draft.sources = event.arni_sources ?? draft.sources;
+      draft.servedModel = event.arni_served_model ?? draft.servedModel;
       draft.text += event.choices?.[0]?.delta?.content || '';
     }
     if (chat === activeChat && draft.text) {
