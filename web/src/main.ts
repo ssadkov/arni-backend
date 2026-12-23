@@ -441,7 +441,7 @@ function limitsHtml() {
   const term = !budget ? '' : new Date(budget.validUntil).getUTCFullYear() >= 2099 ? 'без срока' : `до ${escapeHtml(budget.validUntil.slice(0, 10))}`;
   return `${prizeCardHtml(formatDate)}<div>${state}<dl>
     ${plan ? `<div><dt>Тариф</dt><dd>«${escapeHtml(plan.title)}» закончился ${escapeHtml(formatDate(plan.paidUntil))}</dd></div>` : ''}
-    ${budget && (!plan || budget.balanceMicros > 0) ? `<div><dt>${plan ? 'Доп. баланс' : 'Бюджет'}</dt><dd>${money(Math.max(0, budget.balanceMicros))} ${term}</dd></div>` : ''}
+    ${budget && (!plan || budget.balanceMicros > 0) ? `<div><dt>${plan ? 'Доп. баланс' : 'Баланс'}</dt><dd>${money(Math.max(0, budget.balanceMicros))} ${term}</dd></div>` : ''}
     ${budget?.bonus ? `<div><dt>Бонус DeepSeek</dt><dd>${escapeHtml(bonusSummary())}</dd></div>` : ''}
     ${budget?.bonus && activeBonus(budget.bonus) && budget.enabled
       ? `<div><dt>Доступно из бонуса</dt><dd>${money(budget.bonus.fiveHour.remainingMicros)} на 5 ч · ${money(budget.bonus.weekly.remainingMicros)} на неделю</dd></div>
@@ -704,6 +704,10 @@ function renderApp() {
         <form method="dialog"><button class="icon-button" aria-label="Закрыть">${icon('close')}</button></form>
       </div>
       <div class="account-content">
+        <div class="account-identity">
+          <span class="account-email">${escapeHtml(account?.email || '')}</span>
+          <button id="sign-out" type="button">Выйти</button>
+        </div>
         <div class="limits" id="limits">${limitsHtml()}</div>
         <div class="account-actions">
           <button id="show-plan" type="button" class="accent">Тариф</button>
@@ -714,10 +718,6 @@ function renderApp() {
           <button id="show-payments" type="button">Пополнения</button>
           <button id="show-tariffs" type="button">Цены моделей</button>
           <button id="show-memory" type="button">Память</button>
-        </div>
-        <div class="account-footer">
-          <span class="account-email">${escapeHtml(account?.email || '')}</span>
-          <button id="sign-out" type="button">Выйти</button>
         </div>
       </div>
     </dialog>
@@ -947,7 +947,7 @@ function paintModels() {
   const groups = [
     { title: prizeFunded ? 'Приз конкурса (бесплатно)' : 'Бонус Amazon (бесплатно)', models: matching.filter(amazonFunded) },
     { title: 'Бесплатные', models: matching.filter(model => model.arni_free === true) },
-    { title: hasActivePlan ? 'Модели тарифа' : 'Модели по бюджету', models: matching.filter(model => model.arni_free !== true && !amazonFunded(model)) },
+    { title: hasActivePlan ? 'Модели тарифа' : 'Платные модели', models: matching.filter(model => model.arni_free !== true && !amazonFunded(model)) },
   ];
   const bonus = account?.budget?.bonus;
   const showBonus = account?.budget?.enabled && bonus && activeBonus(bonus);
