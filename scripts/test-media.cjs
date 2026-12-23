@@ -40,9 +40,15 @@ const prisma = require('../src/lib/prisma.ts').default;
 const runtime = require('@aws-sdk/client-bedrock-runtime');
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAACLSURBVHhe7dAxAQAgEIDAD2slY34G3akAwy2MzLn7zIbBpgEMNg1gsGkAg00DGGwawGDTAAabBjDYNIDBpgEMNg1gsGkAg00DGGwawGDTAAabBjDYNIDBpgEMNg1gsGkAg00DGGwawGDTAAabBjDYNIDBpgEMNg1gsGkAg00DGGwawGDTAAabBjDYNIDBpgEMNg1gsGkAg00DGGwawGDTAAabBjDYfCkwUrO2iye6AAAAAElFTkSuQmCC';
 const imagePart = { type: 'image_url', image_url: { url: `data:image/png;base64,${png}` } };
-let invocations = 0, countCalls = 0, mode = 'success', captured;
+let invocations = 0, countCalls = 0, mode = 'success', captured, translation = 'A ginger cat on a sofa';
+const translated = [];
 runtime.BedrockRuntimeClient.prototype.send = async function (command) {
 	captured = command.input;
+	if (command instanceof runtime.ConverseCommand && command.input.system?.[0]?.text.startsWith('You translate picture descriptions')) {
+		translated.push(command.input.messages[0].content[0].text);
+		if (translation === 'down') { throw new Error('Translation unavailable'); }
+		return { output: { message: { content: [{ text: translation }] } }, stopReason: translation === 'cut' ? 'max_tokens' : 'end_turn' };
+	}
 	if (command instanceof runtime.ConverseCommand) { return { output: { message: { role: 'assistant', content: [{ text: 'Selected model response' }] } }, usage: { inputTokens: 10, outputTokens: 5 }, stopReason: 'end_turn' }; }
 	if (command instanceof runtime.CountTokensCommand) { countCalls++; if (mode === 'count-failed') { throw new Error('Unsupported'); } return { inputTokens: mode === 'count-over' ? 200001 : 2000 }; }
 	invocations++;
@@ -323,7 +329,6 @@ async function main() {
 		assert.equal(catalog.models.find(row => row.purpose === 'text').costMicros, TEXT_IMAGE_PRICE);
 		assert.equal(catalog.models[0].modelName, 'Stable Image Core');
 		assert.equal(catalog.models[1].modelName, 'Stable Diffusion 3.5 Large');
-		await assert.rejects(generateImage(userId, crypto.randomUUID().replace(/-/g, '').slice(0, 32), { prompt: 'рыжий кот на диване' }), error => error.code === 'image_prompt_language');
 		assert.equal(invocations, 0);
 		process.env.JWT_SECRET = 'disposable-media-test-only';
 		const jwt = await require('../src/lib/jwt.ts').encryptJWT({ userId });
@@ -351,6 +356,57 @@ async function main() {
 		const log = await prisma.usageLog.findUniqueOrThrow({ where: { requestId: first.id } });
 		assert.deepEqual([log.model, log.operation, log.imageCount, log.unitPriceMicros, log.costMicros], [IMAGE_MODEL, 'image', 1, IMAGE_PRICE_MICROS, IMAGE_PRICE_MICROS]);
 		const asset = await prisma.mediaGeneration.findUniqueOrThrow({ where: { id: first.id } }); assert.deepEqual(Buffer.from(asset.image), Buffer.from(png, 'base64'));
+	});
+	await check('a Russian description is translated once; a failed translation returns the money and the free place', async () => {
+		const { NextRequest } = require('next/server');
+		const configFor = async id => (await require('../src/app/api/web/images/config/route.ts').GET(new NextRequest('http://localhost/api/web/images/config', {
+			headers: { Authorization: `Bearer ${await require('../src/lib/jwt.ts').encryptJWT({ userId: id })}` },
+		}))).json();
+		const prompt = 'рыжий кот на диване';
+		const balance = async () => (await prisma.accountBudget.findUniqueOrThrow({ where: { userId } })).balanceMicros;
+		const start = await balance(); const before = invocations;
+		for (const bad of ['down', 'cut', 'кот on a sofa', '']) {
+			translation = bad;
+			await assert.rejects(generateImage(userId, crypto.randomUUID(), { prompt }), error => error.code === 'image_prompt_translation');
+		}
+		assert.deepEqual([await balance(), invocations], [start, before]);
+		translation = 'A ginger cat on a sofa'; translated.length = 0;
+		const key = crypto.randomUUID();
+		const made = await generateImage(userId, key, { prompt });
+		assert.equal(JSON.parse(Buffer.from(captured.body).toString()).prompt, translation);
+		assert.equal((await generateImage(userId, key, { prompt })).id, made.id);
+		assert.deepEqual([translated, invocations, await balance()], [[prompt], before + 1, start - IMAGE_PRICE_MICROS]);
+		await generateImage(userId, crypto.randomUUID(), { prompt: 'A plain English cat' });
+		assert.equal(translated.length, 1, 'English descriptions are sent as they are');
+		assert.equal((await configFor(userId)).freeImages, null, 'a paying account sees prices');
+
+		const guest = await prisma.user.create({ data: { email: `guest-${crypto.randomUUID()}@example.test` } });
+		assert.deepEqual((await configFor(guest.id)).freeImages, { remaining: 3, limit: 3 });
+		translation = 'down';
+		await assert.rejects(generateImage(guest.id, crypto.randomUUID(), { prompt }));
+		assert.equal((await configFor(guest.id)).freeImages.remaining, 3);
+		translation = 'A ginger cat on a sofa';
+		for (const left of [2, 1, 0]) {
+			await generateImage(guest.id, crypto.randomUUID(), { prompt });
+			assert.equal((await configFor(guest.id)).freeImages.remaining, left);
+		}
+		translated.length = 0;
+		await assert.rejects(generateImage(guest.id, crypto.randomUUID(), { prompt }), error => error.code === 'free_image_quota');
+		assert.equal(translated.length, 0, 'no translation without a free place');
+
+		// Failures give the free place back, so translations need their own cap, also for parallel requests.
+		const looper = await prisma.user.create({ data: { email: `looper-${crypto.randomUUID()}@example.test` } });
+		translation = 'cut';
+		const codes = [];
+		const attempt = body => generateImage(looper.id, crypto.randomUUID(), body).then(() => 'ok', error => error.code);
+		for (let round = 0; round < 5; round++) { codes.push(...await Promise.all([1, 2, 3].map(() => attempt({ prompt })))); }
+		assert.ok(translated.length <= 10 && codes.includes('image_prompt_translation'));
+		while (translated.length < 10) { await attempt({ prompt }); }
+		assert.equal(await attempt({ prompt }), 'image_translation_limit');
+		assert.equal(translated.length, 10);
+		assert.equal(await attempt({ prompt: 'A cat in English' }), 'ok', 'the cap is about translations only');
+		assert.equal(await attempt({ prompt: 'я'.repeat(3001) }), 'image_prompt_too_long');
+		translation = 'A ginger cat on a sofa';
 	});
 	await check('text image model bills 0.08 to its chat and sends mode text-to-image', async () => {
 		const before = invocations;

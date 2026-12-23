@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { BudgetError } from '@/lib/budget';
 import { applyMarkup, markupPercentFor } from '@/lib/billingMarkup';
-import { imageAccess, imageCatalogPublic, offeredImageModels, type PublicImageModel } from '@/lib/imageGeneration';
+import { freeImagesLeft, imageAccess, imageCatalogPublic, offeredImageModels, type PublicImageModel } from '@/lib/imageGeneration';
 import { BACKGROUND_REMOVAL } from '@/lib/imageModels';
 import { LAUNCH_MARKUP_PERCENT } from '@/lib/tariffs';
 import { webJson, webOptions } from '@/lib/webCors';
@@ -22,7 +22,7 @@ export async function GET(req: NextRequest) {
 		const { id, name, costMicros } = BACKGROUND_REMOVAL;
 		const editPercent = await markupPercentFor({ source: 'bedrock', model: id, operation: 'image' });
 		const backgroundRemoval = { name, costMicros: applyMarkup(costMicros, editPercent) };
-		return webJson(req, { enabled: access.enabled, ...catalog, costMicros: defaultModel?.costMicros ?? catalog.costMicros, models, backgroundRemoval });
+		return webJson(req, { enabled: access.enabled, ...catalog, costMicros: defaultModel?.costMicros ?? catalog.costMicros, models, backgroundRemoval, freeImages: await freeImagesLeft(user.id, access) });
 	} catch (error) {
 		const known = error instanceof BudgetError;
 		return webJson(
