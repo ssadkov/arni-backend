@@ -947,14 +947,16 @@ function paintModels() {
   const groups = [
     { title: prizeFunded ? 'Приз конкурса (бесплатно)' : 'Бонус Amazon (бесплатно)', models: matching.filter(amazonFunded) },
     { title: 'Бесплатные', models: matching.filter(model => model.arni_free === true) },
-    { title: hasActivePlan ? 'Модели тарифа' : 'Платные модели', models: matching.filter(model => model.arni_free !== true && !amazonFunded(model)) },
+    { title: hasActivePlan ? 'Модели тарифа' : 'Платные модели', models: matching.filter(model => model.arni_free !== true && !amazonFunded(model) && model.arni_provider !== 'near') },
+    // In no plan: a plan holder pays for these from the top-up.
+    { title: hasActivePlan ? 'Без цензуры (с доп. баланса)' : 'Без цензуры', models: matching.filter(model => model.arni_provider === 'near') },
   ];
   const bonus = account?.budget?.bonus;
   const showBonus = account?.budget?.enabled && bonus && activeBonus(bonus);
   list.innerHTML = groups.filter(group => group.models.length).map(group => `<section class="model-group">
     <h3>${group.title}</h3>
     ${group.models.map(model => `<button type="button" class="model-option" data-model="${escapeHtml(model.id)}" aria-pressed="${model.id === current}">
-      <span><strong>${escapeHtml(modelName(model))}</strong><small>${escapeHtml(model.arni_provider === 'bedrock' ? 'Amazon Bedrock' : model.arni_provider === 'openrouter' ? 'OpenRouter' : model.id)}${supportsImage(model) ? ' · Изображения' : ''}${model.arni_bonus?.kind === 'prize' ? ' · Приз конкурса' : model.arni_bonus?.kind === 'amazon' ? ' · Бонус Amazon' : showBonus && bonus.models.includes(model.id) ? ' · Бонус' : ''}</small></span>
+      <span><strong>${escapeHtml(modelName(model))}</strong><small>${escapeHtml(model.arni_provider === 'bedrock' ? 'Amazon Bedrock' : model.arni_provider === 'openrouter' ? 'OpenRouter' : model.arni_provider === 'near' ? 'NEAR AI' : model.id)}${supportsImage(model) ? ' · Изображения' : ''}${model.arni_bonus?.kind === 'prize' ? ' · Приз конкурса' : model.arni_bonus?.kind === 'amazon' ? ' · Бонус Amazon' : showBonus && bonus.models.includes(model.id) ? ' · Бонус' : ''}</small></span>
       ${model.id === current ? icon('check') : ''}
     </button>`).join('')}
   </section>`).join('');

@@ -9,6 +9,7 @@
 | `OPENROUTER_API_KEY` | `.env` | Vercel → Settings → Environment Variables | да (`src/lib/llm/openrouter.ts`) |
 | `GEMINI_API_KEY` | `.env` (добавлен 2026-11-10) | не добавлен | да, резерв для `:free` (`src/lib/llm/gemini.ts`); необязательный `GEMINI_FREE_MODELS` — список через запятую |
 | `GROQ_API_KEY` | `.env` (добавлен 2026-11-09) | Vercel, Production (добавлен 2026-11-09) | **нет**, клиента Groq пока нет |
+| `NEAR_AI_API_KEY`, `NEAR_AI_ACCESS` | — | не добавлены (2026-12-22) | да (`src/lib/llm/near.ts`); без обеих переменных провайдер выключен |
 | AWS / Bedrock | профиль AWS CLI | Vercel | да (`src/lib/llm/bedrock.ts`) |
 
 После изменения переменных в Vercel нужен Redeploy.
@@ -41,6 +42,17 @@
 - `:free`-модели: 20 RPM; 1000 запросов в день на аккаунт. С 2026-11 аккаунт на тарифе с 1000 RPD.
 - Лимит общий на аккаунт, а не на пользователя Arni. При лимите N шагов на пользователя хватает на ~1000/N активных пользователей в день.
 - 429 бывает и от перегруженного провайдера (`upstream_provider_shared_pool`), независимо от дневного лимита.
+
+## NEAR AI Cloud
+
+Модели без цензуры для аккаунтов с бюджетом. `NEAR_AI_ACCESS` — почты через запятую или `*` для всех. На тарифе они оплачиваются из докупки. Цены берутся из `https://cloud-api.near.ai/v1/models`; если каталог недоступен, модели не продаются. На ключе в `cloud.near.ai` нужен `spend_limit`.
+
+| ID в Arni | Модель NEAR | Вход / выход / кэш, $ за 1M (2026-12-22) |
+|---|---|---|
+| `near/deepseek-v4.1-flash-1214-uncensored` | `deepseek-ai/DeepSeek-V4.1-Flash-1214-abliterated` | 0.30 / 1.20 / 0.006 |
+| `near/qwen3.8-27b-uncensored` | `Qwen/Qwen3.8-27B-abliterated` | 0.04 / 1.35 / 0.018 |
+
+Модель работает в аттестованной среде NEAR, но сервер Arni видит запрос открытым текстом. Сквозного шифрования нет, обещать его нельзя.
 
 ## Groq (ключ есть, не подключён)
 

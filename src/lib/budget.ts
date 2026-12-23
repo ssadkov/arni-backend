@@ -5,6 +5,7 @@ import { isFreeRouterId } from './llm/freeModels.js';
 import { applyMarkup } from './billingMarkup';
 import { bonusSnapshot, bonusWindows, deepSeekBonusEnabled, DEEPSEEK_BONUS_KIND, DEEPSEEK_BONUS_LEDGER } from './deepSeekBonus';
 import { readAmazonBonusModelIds } from './amazonBonusModels';
+import { isNearId } from './llm/near';
 import { PAID_DEEPSEEK_MODEL } from './llm/trialModel';
 import { rollTariffAccount } from './tariffAccount';
 import { AMAZON_BONUS_KIND, TARIFF_PERIOD_KIND } from './tariffPeriod';
@@ -104,7 +105,8 @@ export async function reserveBudget(userId: string, model: string, source: strin
 			throw new BudgetError('amazon_bonus_empty', 'Бонус Amazon не покрывает эту картинку. Выберите другую модель или дождитесь следующего периода.', 403);
 		}
 		const plan = budget.planId ? tariffPlan(budget.planId) : null;
-		const topupOnly = (TOPUP_ONLY_MODELS as readonly string[]).includes(model);
+		// NEAR models are in no plan: a plan holder pays for them from the top-up.
+		const topupOnly = isNearId(model) || (TOPUP_ONLY_MODELS as readonly string[]).includes(model);
 		const periodCandidate = plan && !topupOnly && (imageFunding === 'period' || (metadata.operation !== 'image' && planAllowsModel(plan, model)))
 			? await tx.budgetWallet.findUnique({ where: { userId_kind: { userId, kind: TARIFF_PERIOD_KIND } }, select: { id: true } })
 			: null;

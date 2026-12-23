@@ -24,7 +24,7 @@ export default function MarkupForm({ rows }: { rows: Row[] }) {
 				method: 'POST', headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
 					global: Number(form.get('global')),
-					providers: { bedrock: optional('bedrock'), openrouter: optional('openrouter'), image: optional('image') },
+					providers: { bedrock: optional('bedrock'), openrouter: optional('openrouter'), near: optional('near'), image: optional('image') },
 					model: String(form.get('modelId') ?? '').trim() ? { id: String(form.get('modelId')).trim(), percent: optional('modelPercent') } : null,
 				}),
 			});
@@ -41,9 +41,10 @@ export default function MarkupForm({ rows }: { rows: Row[] }) {
 		<label className="block text-sm">Общая наценка, %
 			<input name="global" type="number" min="0" max="1000" step="1" required defaultValue={value('global') ?? 100} className="mt-1 block w-full border rounded-md p-2" />
 		</label>
-		<div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+		<div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
 			<label className="text-sm">Bedrock, %<input name="bedrock" type="number" min="0" max="1000" step="1" defaultValue={value('provider:bedrock') ?? ''} placeholder="как общая" className="mt-1 block w-full border rounded-md p-2" /></label>
 			<label className="text-sm">OpenRouter, %<input name="openrouter" type="number" min="0" max="1000" step="1" defaultValue={value('provider:openrouter') ?? ''} placeholder="как общая" className="mt-1 block w-full border rounded-md p-2" /></label>
+			<label className="text-sm">NEAR AI, %<input name="near" type="number" min="0" max="1000" step="1" defaultValue={value('provider:near') ?? ''} placeholder="как общая" className="mt-1 block w-full border rounded-md p-2" /></label>
 			<label className="text-sm">Изображения, %<input name="image" type="number" min="0" max="1000" step="1" defaultValue={value('provider:image') ?? ''} placeholder="как общая" className="mt-1 block w-full border rounded-md p-2" /></label>
 		</div>
 		<div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
