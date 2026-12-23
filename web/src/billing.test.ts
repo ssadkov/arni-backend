@@ -55,7 +55,7 @@ function basePayload(overrides: Partial<BillingPayload> = {}): BillingPayload {
         title: 'Профи',
         monthRub: 2990,
         yearRub: 29990,
-        models: ['DeepSeek V4.1 Flash', 'GPT-6 Luna', 'Claude Haiku 5.5', 'Claude Sonnet 5.5', 'Kimi K2.5'],
+        models: ['DeepSeek V4.1 Flash', 'GPT-6 Luna', 'Claude Haiku 5.5', 'Claude Sonnet 5.5', 'GPT-6.2 Sol', 'Kimi K2.5'],
         imageQualities: ['medium', 'high', 'max'],
         amazonBonusRub: 1495,
       }),

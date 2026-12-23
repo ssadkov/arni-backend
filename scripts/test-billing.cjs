@@ -784,6 +784,7 @@ async function main() {
 			if (name === '@/lib/llm/openrouter') {
 				return { completeWithOpenRouter: async body => {
 					sent.push(body.model);
+					assert.equal(body.temperature, undefined, 'a model without temperature support must not receive it');
 					return Response.json({ id: 'gen-plan', choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
 						usage: { prompt_tokens: 100, completion_tokens: 5, cost: 0.0001 } });
 				} };
@@ -795,7 +796,7 @@ async function main() {
 		const ask = async (userId, model) => {
 			const response = await chat(new NextRequest('http://localhost/api/chat/completions', {
 				method: 'POST', headers: { Authorization: `Bearer ${await encryptJWT({ userId })}`, 'Content-Type': 'application/json' },
-				body: JSON.stringify({ model, messages: [{ role: 'user', content: 'plan check' }], stream: false }),
+				body: JSON.stringify({ model, messages: [{ role: 'user', content: 'plan check' }], stream: false, temperature: 0.2 }),
 			}));
 			const json = await response.json();
 			return [response.status, json.error?.code ?? null];
@@ -804,10 +805,11 @@ async function main() {
 		assert.deepEqual({
 			luna: await ask(buyer.id, 'openai/gpt-6-luna'),
 			sonnetNotInEntry: await ask(buyer.id, 'anthropic/claude-sonnet-5.5'),
+			solNotInEntry: await ask(buyer.id, 'openai/gpt-6.2-sol'),
 			outsiderLuna: await ask(outsider.id, 'openai/gpt-6-luna'),
 			sent,
 		}, {
-			luna: [200, null], sonnetNotInEntry: [403, 'paid_openrouter_disabled'], outsiderLuna: [403, 'paid_openrouter_disabled'],
+			luna: [200, null], sonnetNotInEntry: [403, 'paid_openrouter_disabled'], solNotInEntry: [403, 'paid_openrouter_disabled'], outsiderLuna: [403, 'paid_openrouter_disabled'],
 			sent: ['openai/gpt-6-luna'],
 		});
 		const after = (await prisma.budgetWallet.findUniqueOrThrow({ where: { userId_kind: { userId: buyer.id, kind: 'tariff_period' } } })).balanceMicros;

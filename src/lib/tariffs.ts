@@ -24,15 +24,17 @@ export function currentModelId(id: string): string {
 export const LUNA_MODEL = 'openai/gpt-6-luna';
 export const HAIKU_MODEL = 'anthropic/claude-haiku-5.5';
 export const SONNET_MODEL = 'anthropic/claude-sonnet-5.5';
+/** Same list price as Sonnet 5.5 (2026-12-23), so it is part of the main plan. */
+export const SOL_MODEL = 'openai/gpt-6.2-sol';
 export const KIMI_MODEL = 'moonshotai/kimi-k2.5';
 export const OPUS_MODEL = 'anthropic/claude-opus-5.5';
 export const TERRA_MODEL = 'openai/gpt-5.6-terra';
 
 /** Not included in a plan. A paid account can spend a top-up on these. */
-export const TOPUP_ONLY_MODELS = ['openai/gpt-5.6-sol-pro', 'moonshotai/kimi-k3.1-pro'] as const;
+export const TOPUP_ONLY_MODELS = ['moonshotai/kimi-k3.1-pro'] as const;
 
 const ENTRY_MODELS = [DEEPSEEK_MODEL, LUNA_MODEL, HAIKU_MODEL] as const;
-const MAIN_MODELS = [...ENTRY_MODELS, SONNET_MODEL, KIMI_MODEL] as const;
+const MAIN_MODELS = [...ENTRY_MODELS, SONNET_MODEL, SOL_MODEL, KIMI_MODEL] as const;
 const PROGRAMMER_MODELS = [...MAIN_MODELS, OPUS_MODEL, TERRA_MODEL] as const;
 
 export type PlanId = 'entry' | 'main' | 'programmer';
@@ -93,7 +95,7 @@ export function tariffsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 /** Names for the plan cards; the picker shows the catalog's own names. */
 export const PLAN_MODEL_LABELS: Record<string, string> = {
 	[DEEPSEEK_MODEL]: 'DeepSeek V4.1 Flash', [LUNA_MODEL]: 'GPT-6 Luna', [HAIKU_MODEL]: 'Claude Haiku 5.5',
-	[SONNET_MODEL]: 'Claude Sonnet 5.5', [KIMI_MODEL]: 'Kimi K2.5', [OPUS_MODEL]: 'Claude Opus 5.5', [TERRA_MODEL]: 'GPT-5.6 Terra',
+	[SONNET_MODEL]: 'Claude Sonnet 5.5', [SOL_MODEL]: 'GPT-6.2 Sol', [KIMI_MODEL]: 'Kimi K2.5', [OPUS_MODEL]: 'Claude Opus 5.5', [TERRA_MODEL]: 'GPT-5.6 Terra',
 };
 
 /**
