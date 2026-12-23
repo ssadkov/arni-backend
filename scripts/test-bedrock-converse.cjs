@@ -84,7 +84,7 @@ async function main() {
 		const free = ids => ids.map(id => ({ id }));
 		const live = free(['tiny/lfm:free', ...[...PICKER_FREE_MODELS].reverse(), 'other/a:free', 'other/b:free']);
 		assert.deepEqual(pickFreeModels(live).map(model => model.id), PICKER_FREE_MODELS, 'curated order, no extras');
-		assert.deepEqual(pickFreeModels(free(['x:free', PICKER_FREE_MODELS[1], 'y:free', 'z:free'])).map(model => model.id), [PICKER_FREE_MODELS[1], 'x:free', 'y:free'], 'topped up to three');
+		assert.deepEqual(pickFreeModels(free(['x:free', PICKER_FREE_MODELS[1], 'y:free', 'z:free'])).map(model => model.id), [PICKER_FREE_MODELS[1], 'x:free'], 'topped up to two');
 		const allowed = free(['us.anthropic.claude-sonnet-4-6', 'global.anthropic.claude-sonnet-4-6', 'global.anthropic.claude-opus-4-6-v1', 'us.anthropic.claude-haiku-4-5-20251001-v1:0', 'zai.glm-5', 'us.meta.llama3-8b', 'qwen.qwen3-32b-v1:0', ...PICKER_BEDROCK_MODELS.slice(4)]);
 		assert.deepEqual(pickBedrockModels(allowed, null).map(model => model.id), ['global.anthropic.claude-sonnet-4-6', 'global.anthropic.claude-opus-4-6-v1', 'us.anthropic.claude-haiku-4-5-20251001-v1:0', 'zai.glm-5', ...PICKER_BEDROCK_MODELS.slice(4)]);
 		assert.equal(pickBedrockModels(allowed, 'us.anthropic.claude-sonnet-4-6')[0].id, 'us.anthropic.claude-sonnet-4-6', 'selected profile wins');
