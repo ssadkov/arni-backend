@@ -23,9 +23,12 @@ function setting(value: string | undefined, fallback: number): number {
 	return value?.trim() && Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
 }
 
-/** A live plan or top-up money: such an account already has better models and does not take a free place. */
-export function hasPaidAccess(budget: { planId: string | null; paidUntil: Date | null; balanceMicros: number } | null | undefined, now = new Date()): boolean {
-	return Boolean(budget && (budget.balanceMicros > 0 || budget.planId && budget.paidUntil && budget.paidUntil > now));
+/**
+ * A live plan or money that can still be spent: such an account already has better models and does not take a free
+ * place. An expired balance pays for nothing (`reserveBudget` refuses it), so it does not count.
+ */
+export function hasPaidAccess(budget: { planId: string | null; paidUntil: Date | null; balanceMicros: number; validUntil: Date } | null | undefined, now = new Date()): boolean {
+	return Boolean(budget && (budget.balanceMicros > 0 && budget.validUntil > now || budget.planId && budget.paidUntil && budget.paidUntil > now));
 }
 
 export type FreeBedrockLimits = { maxUsers: number; stepsPerDay: number; userDayMicros: number; userMonthMicros: number; allDayMicros: number; allTimeMicros: number };
