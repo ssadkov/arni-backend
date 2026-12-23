@@ -7,6 +7,13 @@ import { modelCapabilities } from './llm/modelCapabilities';
 /** Cheap text model on AWS credits: about $0.0003 for a usual description. Arni pays, the user is not charged. */
 const TRANSLATION_MODEL = 'qwen.qwen3-next-80b-a3b';
 const MAX_OUTPUT_TOKENS = 3000;
+/** Long enough for any picture; keeps the translation well inside the output limit. */
+export const TRANSLATED_PROMPT_LIMIT = 3000;
+/**
+ * A failed picture returns the money and the free place, but the translation was already paid by Arni. Unfinished
+ * and failed pictures of the last 24 hours are therefore counted before the next translation.
+ */
+export const TRANSLATION_FAILURES_PER_DAY = 10;
 
 const INSTRUCTIONS = [
 	'You translate picture descriptions into English for an image generation model.',

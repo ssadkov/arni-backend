@@ -393,6 +393,20 @@ async function main() {
 		translated.length = 0;
 		await assert.rejects(generateImage(guest.id, crypto.randomUUID(), { prompt }), error => error.code === 'free_image_quota');
 		assert.equal(translated.length, 0, 'no translation without a free place');
+
+		// Failures give the free place back, so translations need their own cap, also for parallel requests.
+		const looper = await prisma.user.create({ data: { email: `looper-${crypto.randomUUID()}@example.test` } });
+		translation = 'cut';
+		const codes = [];
+		const attempt = body => generateImage(looper.id, crypto.randomUUID(), body).then(() => 'ok', error => error.code);
+		for (let round = 0; round < 5; round++) { codes.push(...await Promise.all([1, 2, 3].map(() => attempt({ prompt })))); }
+		assert.ok(translated.length <= 10 && codes.includes('image_prompt_translation'));
+		while (translated.length < 10) { await attempt({ prompt }); }
+		assert.equal(await attempt({ prompt }), 'image_translation_limit');
+		assert.equal(translated.length, 10);
+		assert.equal(await attempt({ prompt: 'A cat in English' }), 'ok', 'the cap is about translations only');
+		assert.equal(await attempt({ prompt: 'я'.repeat(3001) }), 'image_prompt_too_long');
+		translation = 'A ginger cat on a sofa';
 	});
 	await check('text image model bills 0.08 to its chat and sends mode text-to-image', async () => {
 		const before = invocations;

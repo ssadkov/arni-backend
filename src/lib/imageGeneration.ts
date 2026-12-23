@@ -16,7 +16,7 @@ import {
 	sunburstSize,
 	type ImageFunding as OfferFunding,
 } from './imageOffers';
-import { englishImagePrompt } from './imagePrompt';
+import { englishImagePrompt, TRANSLATED_PROMPT_LIMIT, TRANSLATION_FAILURES_PER_DAY } from './imagePrompt';
 import { openAiImagePng, type OpenAiImageReference } from './imageOpenai';
 import {
 	BACKGROUND_REMOVAL,
@@ -258,6 +258,10 @@ export async function generateImage(userId: string, requestKey: string, body: un
 	if (!access.paid && funding !== 'free') {
 		throw new BudgetError('image_budget_required', 'Эта картинка платная. На бесплатном доступе можно сделать 3 простые картинки в неделю.', 403);
 	}
+	const translatePrompt = promptHasUnsupportedScript(input.prompt);
+	if (translatePrompt && input.prompt.length > TRANSLATED_PROMPT_LIMIT) {
+		throw new BudgetError('image_prompt_too_long', `Описание на русском должно быть не длиннее ${TRANSLATED_PROMPT_LIMIT} символов.`, 400);
+	}
 	return runImageJob(userId, requestKey, {
 		model: card.id,
 		modelName: card.modelName,
@@ -268,7 +272,7 @@ export async function generateImage(userId: string, requestKey: string, body: un
 		payload: invokePayload(card, input),
 		funding,
 		freeQuota: funding === 'free' ? { since: freeImageWeekStart(new Date()), limit: FREE_CORE_WEEKLY_LIMIT } : undefined,
-		translatePrompt: promptHasUnsupportedScript(input.prompt),
+		translatePrompt,
 	}, chatId, reportedClient);
 }
 
@@ -320,8 +324,16 @@ async function runImageJob(userId: string, requestKey: string, job: ImageJob, ch
 	let row;
 	try {
 		row = await prisma.$transaction(async tx => {
+			if (job.freeQuota || job.translatePrompt) { await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE`; }
+			if (job.translatePrompt) {
+				const wasted = await tx.mediaGeneration.count({
+					where: { userId, status: { in: ['pending', 'failed'] }, createdAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) } },
+				});
+				if (wasted >= TRANSLATION_FAILURES_PER_DAY) {
+					throw new BudgetError('image_translation_limit', 'Слишком много неудачных картинок за сутки. Напишите описание на английском или попробуйте завтра.', 429);
+				}
+			}
 			if (job.freeQuota) {
-				await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
 				const used = await tx.mediaGeneration.count({
 					where: usedFreeImages(userId, job.freeQuota.since),
 				});
