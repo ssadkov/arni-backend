@@ -1049,6 +1049,19 @@ async function main() {
 			}
 			assert.equal(await booked(crowd.id), beforeInvalid, 'invalid requests never book AWS spending');
 
+			// Empty tool calls grow when the history is repaired for Bedrock: the reservation covers the request that is sent.
+			const { toConverse } = require('../src/lib/llm/bedrock.ts');
+			const sparse = { ...body, max_completion_tokens: 1, messages: [{ role: 'user', content: 'go' }, { role: 'assistant', content: '', tool_calls: Array.from({ length: 500 }, () => ({})) }] };
+			await prisma.usageLog.deleteMany({ where: { userId: crowd.id } });
+			const sparseRequest = randomUUID();
+			const sparseBody = await reserveFreeBedrock({ userId: crowd.id, requestId: sparseRequest, body: sparse });
+			const sentBytes = Buffer.byteLength(JSON.stringify(toConverse(sparseBody, model)));
+			assert.ok(sentBytes > 100_000 && Buffer.byteLength(JSON.stringify(sparse)) < 5_000, 'the repair really expands the history');
+			assert.ok((await prisma.usageLog.findUniqueOrThrow({ where: { requestId: sparseRequest } })).providerCostMicros >= sentBytes * 0.14);
+			for (const calls of [Array.from({ length: 5001 }, () => ({})), { length: 1 }, [null]]) {
+				await assert.rejects(reserveFreeBedrock({ userId: crowd.id, requestId: randomUUID(), body: { ...sparse, messages: [{ role: 'assistant', content: '', tool_calls: calls }] } }), error => error.code === 'unsupported_request');
+			}
+
 			// Cache writes and tool schemas must be included, even for a configured model other than Qwen.
 			const cachedModel = 'anthropic.claude-haiku-4-5';
 			await prisma.bedrockModel.upsert({ where: { id: cachedModel }, update: { inputPerMillion: 1, outputPerMillion: 5 }, create: { id: cachedModel, name: 'Haiku', inputPerMillion: 1, outputPerMillion: 5 } });
