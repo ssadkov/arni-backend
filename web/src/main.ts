@@ -947,7 +947,9 @@ function paintModels() {
   const groups = [
     { title: prizeFunded ? 'Приз конкурса (бесплатно)' : 'Бонус Amazon (бесплатно)', models: matching.filter(amazonFunded) },
     { title: 'Бесплатные', models: matching.filter(model => model.arni_free === true) },
-    { title: hasActivePlan ? 'Модели тарифа' : 'Платные модели', models: matching.filter(model => model.arni_free !== true && !amazonFunded(model)) },
+    { title: hasActivePlan ? 'Модели тарифа' : 'Платные модели', models: matching.filter(model => model.arni_free !== true && !amazonFunded(model) && model.arni_provider !== 'near') },
+    // In no plan: a plan holder pays for these from the top-up.
+    { title: hasActivePlan ? 'Без цензуры (с доп. баланса)' : 'Без цензуры', models: matching.filter(model => model.arni_provider === 'near') },
   ];
   const bonus = account?.budget?.bonus;
   const showBonus = account?.budget?.enabled && bonus && activeBonus(bonus);
