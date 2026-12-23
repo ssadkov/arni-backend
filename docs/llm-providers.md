@@ -26,9 +26,11 @@
 | `FREE_BEDROCK_MODEL` | `qwen.qwen3-next-80b-a3b` |
 | `FREE_BEDROCK_MAX_USERS` | 100 человек |
 | `FREE_BEDROCK_STEPS_PER_DAY` | 20 на человека, входят в общие бесплатные шаги |
-| `FREE_BEDROCK_USER_DAY_USD` / `FREE_BEDROCK_USER_MONTH_USD` | 0.15 / 1.25 |
+| `FREE_BEDROCK_USER_DAY_USD` / `FREE_BEDROCK_USER_MONTH_USD` | 0.20 / 1.25 |
 | `FREE_BEDROCK_ALL_DAY_USD` | 4 на всех |
 | `FREE_BEDROCK_ALL_TIME_USD` | 200 на всех за всё время |
+
+Перед шагом резервируется полная возможная стоимость (весь разрешённый ответ), после ответа остаётся реальная. Если AWS явно отказал, резерв снимается; после таймаута или обрыва остаётся, потому что шаг мог быть оплачен.
 
 Расход: `SUM("providerCostMicros")` в `UsageLog`, где `"requestedModel" = 'arni-free/bedrock:free' AND "source" = 'bedrock'`. Перед сменой модели проверить, что она есть в каталоге с ценой и описана в `modelCapabilities.ts`.
 

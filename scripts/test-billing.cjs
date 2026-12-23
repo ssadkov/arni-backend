@@ -30,7 +30,7 @@ const prisma = require('../src/lib/prisma.ts').default;
 const { reserveBudget, settleBudget, budgetSnapshot } = require('../src/lib/budget.ts');
 const { UsageParser, costMicros, currentWindow, FIVE_HOURS_MS, MAX_CONCURRENT_RESERVATIONS } = require('../src/lib/budgetPolicy.ts');
 const { usageStream } = require('../src/lib/usageStream.ts');
-const { managedBody } = require('../src/lib/budgetPricing.ts');
+const { managedBody, budgetPrice } = require('../src/lib/budgetPricing.ts');
 const { POST: grant } = require('../src/app/api/admin/users/[id]/budget/route.ts');
 const { POST: reconcile } = require('../src/app/api/admin/users/[id]/budget/reconcile/route.ts');
 const { freeDailyStepLimit } = require('../src/lib/freeSteps.ts');
@@ -909,15 +909,15 @@ async function main() {
 	});
 
 	await check('free Bedrock steps are free for the user, stay under every cap and fall back to a free model', async () => {
-		const { FREE_BEDROCK_PICKER_ID: PICK, freeBedrockConfig, hasPaidAccess, reserveFreeBedrock } = require('../src/lib/freeBedrock.ts');
+		const { FREE_BEDROCK_PICKER_ID: PICK, freeBedrockConfig, hasPaidAccess, reserveFreeBedrock, settleFreeBedrock } = require('../src/lib/freeBedrock.ts');
 		assert.equal(freeBedrockConfig({}), null);
 		assert.deepEqual(freeBedrockConfig({ FREE_BEDROCK_ENABLED: 'true', FREE_BEDROCK_ALL_DAY_USD: 'oops' }).limits,
-			{ maxUsers: 100, stepsPerDay: 20, userDayMicros: 150_000, userMonthMicros: 1_250_000, allDayMicros: 4_000_000, allTimeMicros: 200_000_000 });
+			{ maxUsers: 100, stepsPerDay: 20, userDayMicros: 200_000, userMonthMicros: 1_250_000, allDayMicros: 4_000_000, allTimeMicros: 200_000_000 });
 		const model = 'qwen.qwen3-next-80b-a3b';
 		await prisma.bedrockModel.upsert({ where: { id: model }, update: { inputPerMillion: 0.14, outputPerMillion: 1.2 }, create: { id: model, name: 'Qwen3 Next', inputPerMillion: 0.14, outputPerMillion: 1.2, enabled: false } });
 		const make = name => prisma.user.create({ data: { email: `gift-${name}@billing-test.invalid`, tokenBalance: 0 } });
 		const [user, crowd, racer] = await Promise.all([make('user'), make('crowd'), make('racer')]);
-		const set = values => Object.assign(process.env, { FREE_BEDROCK_ENABLED: 'true', FREE_BEDROCK_MAX_USERS: '100', FREE_BEDROCK_STEPS_PER_DAY: '20', FREE_BEDROCK_ALL_DAY_USD: '4', FREE_BEDROCK_ALL_TIME_USD: '240', ...values });
+		const set = values => Object.assign(process.env, { FREE_BEDROCK_ENABLED: 'true', FREE_BEDROCK_MODEL: model, FREE_BEDROCK_MAX_USERS: '100', FREE_BEDROCK_STEPS_PER_DAY: '20', FREE_BEDROCK_USER_DAY_USD: '0.2', FREE_BEDROCK_USER_MONTH_USD: '1.25', FREE_BEDROCK_ALL_DAY_USD: '4', FREE_BEDROCK_ALL_TIME_USD: '200', ...values });
 		const booked = userId => prisma.usageLog.count({ where: { userId, requestedModel: PICK, source: 'bedrock' } });
 		const steps = async id => (await prisma.user.findUniqueOrThrow({ where: { id } })).freeStepsTotal;
 
@@ -927,8 +927,12 @@ async function main() {
 		const file = require.resolve('../src/app/api/chat/completions/route.ts');
 		delete require.cache[file];
 		const answer = source => async (body, forced) => {
-			sent.push([source, source === 'bedrock' ? forced : body.model]);
+			sent.push([source, source === 'bedrock' ? forced : body.model, body]);
 			if (mode === 'refused' || mode === 'aws-refused' && source === 'bedrock') { return Response.json({ error: 'busy' }, { status: 429 }); }
+			if (source === 'bedrock' && ['server-error', 'timeout', 'aws-down'].includes(mode)) {
+				return Response.json({ error: 'failed' }, { status: mode === 'timeout' ? 408 : 502, headers: mode === 'aws-down' ? { 'X-Llm-Not-Billed': '1' } : {} });
+			}
+			if (mode === 'no-usage') { return Response.json({ choices: [{ message: { role: 'assistant', content: 'ok' } }] }); }
 			return Response.json({ choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: 10_000, completion_tokens: 100 } });
 		};
 		Module._load = function (name, parent, ...rest) {
@@ -978,6 +982,11 @@ async function main() {
 			set({ FREE_BEDROCK_STEPS_PER_DAY: '2' });
 			assert.deepEqual([await ask(user.id), await ask(user.id)], [[200, 'bedrock', null], [200, 'openrouter', PICK]]);
 
+			const body = { model: PICK, messages: [{ role: 'user', content: 'gift' }], max_completion_tokens: 16000 };
+			const normalized = managedBody({ ...body, model });
+			const estimate = (await budgetPrice(normalized, 'bedrock', model)).reservedMicros;
+			assert.ok(estimate >= 16000 * 1.2 + 0.14 * 1024, 'reserve all output and conservative input/protocol overhead');
+
 			// Places: a member keeps theirs, a newcomer is neither listed nor served once they are gone.
 			const late = await make('late');
 			set({ FREE_BEDROCK_MAX_USERS: '1' });
@@ -992,18 +1001,80 @@ async function main() {
 			assert.deepEqual([hasPaidAccess(null), plan(1), plan(-1)], [false, true, false]);
 			await prisma.usageLog.deleteMany({ where: { userId: racer.id } });
 			set({ FREE_BEDROCK_MAX_USERS: '2' });
-			const rush = await Promise.all([racer.id, crowd.id, late.id].map(id => reserveFreeBedrock({ userId: id, requestId: randomUUID(), bytes: 300 })));
+			const rush = await Promise.all([racer.id, crowd.id, late.id].map(id => reserveFreeBedrock({ userId: id, requestId: randomUUID(), body })));
 			assert.equal(rush.filter(Boolean).length, 1, 'one place left, three newcomers at once');
 			await prisma.usageLog.deleteMany({ where: { userId: { in: [racer.id, crowd.id, late.id] } } });
 
-			// Parallel requests share one lock: exactly as many as the cap allows get in.
-			const race = (id, limit) => { set(limit); return Promise.all(Array.from({ length: 8 }, () => reserveFreeBedrock({ userId: id, requestId: randomUUID(), bytes: 300 }))).then(all => all.filter(Boolean).length); };
-			assert.equal(await race(racer.id, { FREE_BEDROCK_STEPS_PER_DAY: '3' }), 3);
-			const spent = (await prisma.usageLog.aggregate({ _sum: { providerCostMicros: true }, where: { requestedModel: PICK, source: 'bedrock' } }))._sum.providerCostMicros;
-			for (const name of ['FREE_BEDROCK_ALL_DAY_USD', 'FREE_BEDROCK_ALL_TIME_USD']) {
+			// Parallel admissions must check the full amount under every cap, before any settlement.
+			const race = (id, limit, count = 8) => {
+				set(limit);
+				return Promise.all(Array.from({ length: count }, () => reserveFreeBedrock({ userId: id, requestId: randomUUID(), body }))).then(all => all.filter(Boolean));
+			};
+			assert.equal((await race(racer.id, { FREE_BEDROCK_STEPS_PER_DAY: '3' })).length, 3);
+			for (const name of ['FREE_BEDROCK_USER_DAY_USD', 'FREE_BEDROCK_USER_MONTH_USD', 'FREE_BEDROCK_ALL_DAY_USD', 'FREE_BEDROCK_ALL_TIME_USD']) {
 				await prisma.usageLog.deleteMany({ where: { userId: crowd.id } });
-				// Each booked step is estimated at about 1 214 micro-dollars, so two fit under the shared cap.
-				assert.equal(await race(crowd.id, { [name]: String((spent + 2.5 * 1214) / 1_000_000) }), 2, name);
+				const spent = (await prisma.usageLog.aggregate({ _sum: { providerCostMicros: true }, where: { requestedModel: PICK, source: 'bedrock' } }))._sum.providerCostMicros;
+				const cap = (name.includes('_ALL_') ? spent : 0) + Math.floor(2.5 * estimate);
+				assert.equal((await race(crowd.id, { [name]: String(cap / 1_000_000) })).length, 2, name);
+				const rows = await prisma.usageLog.findMany({ where: { userId: crowd.id } });
+				assert.deepEqual(rows.map(row => row.providerCostMicros), [estimate, estimate]);
+				await settleFreeBedrock(rows[0].requestId, null);
+				assert.equal((await prisma.usageLog.findUniqueOrThrow({ where: { requestId: rows[0].requestId } })).providerCostMicros, estimate);
+				assert.equal(await reserveFreeBedrock({ userId: crowd.id, requestId: randomUUID(), body }), null, 'missing usage keeps the full reservation');
+				await settleFreeBedrock(rows[0].requestId, { prompt_tokens: 100, completion_tokens: 10 });
+				assert.ok(await reserveFreeBedrock({ userId: crowd.id, requestId: randomUUID(), body }), 'authoritative usage refunds the difference');
+			}
+			await prisma.usageLog.deleteMany({ where: { userId: crowd.id } });
+			assert.equal((await race(crowd.id, {}, 20)).length, Math.floor(200000 / estimate), 'twenty concurrent 16K answers cannot exceed the default daily user cap');
+
+			// Normalize for the configured model, not for the picker, including both output aliases.
+			await prisma.usageLog.deleteMany({ where: { userId: crowd.id } });
+			set({});
+			for (const request of [{ max_tokens: 99 }, { max_completion_tokens: 123, max_tokens: 999 }, { max_tokens: 999999 }]) {
+				const requestId = randomUUID();
+				const result = await reserveFreeBedrock({ userId: crowd.id, requestId, body: { ...body, max_completion_tokens: undefined, ...request } });
+				assert.equal(result.model, model);
+				assert.equal(result.max_tokens, Math.min(request.max_completion_tokens ?? request.max_tokens, 16000));
+				const held = await prisma.usageLog.findUniqueOrThrow({ where: { requestId } });
+				assert.equal(held.providerCostMicros, (await budgetPrice(result, 'bedrock', model)).reservedMicros);
+			}
+			const smallerModel = 'qwen.qwen3-32b-v1:0';
+			await prisma.bedrockModel.upsert({ where: { id: smallerModel }, update: { inputPerMillion: 0.14, outputPerMillion: 1.2 }, create: { id: smallerModel, name: 'Qwen32', inputPerMillion: 0.14, outputPerMillion: 1.2 } });
+			set({ FREE_BEDROCK_MODEL: smallerModel });
+			assert.equal((await reserveFreeBedrock({ userId: crowd.id, requestId: randomUUID(), body })).max_tokens, 8192, 'the configured model limit wins over the picker limit');
+			set({});
+			const beforeInvalid = await booked(crowd.id);
+			for (const invalid of [{ messages: [] }, { max_completion_tokens: -1 }, { tools: [{ type: 'server_tool' }] }]) {
+				await assert.rejects(reserveFreeBedrock({ userId: crowd.id, requestId: randomUUID(), body: { ...body, ...invalid } }));
+			}
+			assert.equal(await booked(crowd.id), beforeInvalid, 'invalid requests never book AWS spending');
+
+			// Cache writes and tool schemas must be included, even for a configured model other than Qwen.
+			const cachedModel = 'anthropic.claude-haiku-4-5';
+			await prisma.bedrockModel.upsert({ where: { id: cachedModel }, update: { inputPerMillion: 1, outputPerMillion: 5 }, create: { id: cachedModel, name: 'Haiku', inputPerMillion: 1, outputPerMillion: 5 } });
+			await prisma.usageLog.deleteMany({ where: { userId: crowd.id } });
+			set({ FREE_BEDROCK_MODEL: cachedModel, FREE_BEDROCK_USER_DAY_USD: '10' });
+			const cacheBody = { model: PICK, messages: [{ role: 'system', content: 'я'.repeat(10000) }, { role: 'user', content: 'go' }], tools: [{ type: 'function', function: { name: 'run', parameters: { type: 'object', properties: { text: { type: 'string' } } } } }] };
+			const cacheRequest = randomUUID();
+			const cacheResult = await reserveFreeBedrock({ userId: crowd.id, requestId: cacheRequest, body: cacheBody });
+			const cacheCost = (await prisma.usageLog.findUniqueOrThrow({ where: { requestId: cacheRequest } })).providerCostMicros;
+			assert.equal(cacheResult.max_tokens, 16000);
+			assert.ok(cacheCost >= 20000 * 1.25 + 16000 * 5, 'include UTF-8 bytes, tool/protocol overhead and the cache write premium');
+
+			set({});
+			await prisma.usageLog.deleteMany({ where: { userId: crowd.id } });
+			mode = 'aws-down';
+			assert.deepEqual([await ask(crowd.id), await booked(crowd.id)], [[200, 'openrouter', PICK], 0], 'an explicit AWS error does not eat the caps');
+			for (const failure of ['no-usage', 'server-error', 'timeout']) {
+				await prisma.usageLog.deleteMany({ where: { userId: crowd.id } });
+				mode = failure;
+				const answered = await ask(crowd.id);
+				const held = await prisma.usageLog.findFirstOrThrow({ where: { userId: crowd.id, requestedModel: PICK, source: 'bedrock' } });
+				assert.deepEqual([held.providerCostMicros, held.accounting, sent.findLast(call => call[0] === 'bedrock')[2].max_tokens], [estimate, 'estimated', 16000], failure);
+				// A free model still answers after an unclear failure, logged next to the kept reservation.
+				const free = await prisma.usageLog.findMany({ where: { userId: crowd.id, requestedModel: PICK, source: 'openrouter' } });
+				const replaced = failure !== 'no-usage';
+				assert.deepEqual([answered, free.map(row => [row.costMicros, row.requestId])], [[200, replaced ? 'openrouter' : 'bedrock', replaced ? PICK : null], replaced ? [[0, `${held.requestId}-free`]] : []], failure);
 			}
 		} finally {
 			for (const key of Object.keys(process.env).filter(name => name.startsWith('FREE_BEDROCK_'))) { delete process.env[key]; }

@@ -22,7 +22,7 @@ import { BudgetError, reserveBudget, settleBudget } from '@/lib/budget';
 import { applyMarkup, markupPercentFor } from '@/lib/billingMarkup';
 import { CONTEXT_ERROR_MESSAGE, isContextError } from '@/lib/llm/contextError';
 import { budgetPrice, managedBody, type BudgetBody } from '@/lib/budgetPricing';
-import { openRouterResponseMetadata, validUsage, withHost, type OpenRouterResponseMetadata, type ReportedUsage, type StreamMetadata } from '@/lib/budgetPolicy';
+import { NOT_BILLED_HEADER, openRouterResponseMetadata, validUsage, withHost, type OpenRouterResponseMetadata, type ReportedUsage, type StreamMetadata } from '@/lib/budgetPolicy';
 import { usageStream } from '@/lib/usageStream';
 import { MAX_CHAT_BYTES, screenshotCount } from '@/lib/llm/vision';
 import { usageCostMicros } from '@/lib/budgetPolicy';
@@ -78,6 +78,8 @@ export async function POST(req: NextRequest) {
   let budgetReservationId: string | null = null;
   // Bedrock model serving this step free of charge; its cost is booked against the giveaway caps.
   let freeBedrock: string | null = null;
+  // The usage row's id. A free answer given after an unclear AWS failure needs its own row next to the kept reservation.
+  let usageRequestId = requestId;
   // Provider cost of the prompt alone, charged when an answer ends without usage.
   let promptEstimateMicros: number | undefined;
   let upstreamDispatched = false;
@@ -155,9 +157,9 @@ export async function POST(req: NextRequest) {
       reservedUserId = user.id;
       const hasImage = Array.isArray(body.messages) && body.messages.some((message: { content?: unknown }) =>
         Array.isArray(message?.content) && message.content.some((part: { type?: unknown }) => part?.type === 'image_url'));
-      freeBedrock = hasImage || hasPaidAccess(budget) ? null : await reserveFreeBedrock({ userId: user.id, requestId, chatId, client,
-        bytes: Buffer.byteLength(JSON.stringify({ messages: body.messages, tools: body.tools })) });
-      body.model = freeBedrock ?? await freeBedrockSubstitute(hasImage);
+      const reservation = hasImage || hasPaidAccess(budget) ? null : await reserveFreeBedrock({ userId: user.id, requestId, chatId, client, body });
+      freeBedrock = reservation?.model ?? null;
+      if (reservation) { body = reservation; } else { body.model = await freeBedrockSubstitute(hasImage); }
     }
     // Explicit catalog IDs determine the route; account preference only chooses a default.
     let provider = typeof body.model === 'string' && (body.model.includes('/') || body.model.endsWith(':free')) ? 'openrouter' : resolveLlmProvider('BEDROCK');
@@ -288,12 +290,14 @@ export async function POST(req: NextRequest) {
       : geminiPick ? await pickedGemini(body, geminiPick)
       : await completeWithOpenRouter(await freeRequestBody(body), deepSeekKey);
 
-    // AWS refused the free Bedrock step: nothing is booked, and an OpenRouter free model answers under the same
-    // free step. A context overflow stays an error, because the same history will not fit elsewhere either.
+    // The free Bedrock step failed: an OpenRouter free model answers under the same free step. A refusal costs
+    // nothing and releases the reservation; after a timeout or a lost connection AWS may have billed, so it stays.
+    // A context overflow stays an error, because the same history will not fit elsewhere either.
     if (freeBedrock && !response.ok) {
       const errorText = await response.clone().text();
       if (!isContextError(response.status, errorText)) {
-        await releaseFreeBedrock(requestId);
+        if (response.headers.get(NOT_BILLED_HEADER) || response.status < 500 && response.status !== 408) { await releaseFreeBedrock(requestId); }
+        else { usageRequestId = `${requestId}-free`; }
         await track(response.status, errorText);
         freeBedrock = null;
         forcedBedrockModel = undefined;
@@ -378,6 +382,7 @@ export async function POST(req: NextRequest) {
 
     if (!response.ok) {
       if (budgetReservationId) { await settleBudget(budgetReservationId, null, response.status >= 400 && response.status < 500 && response.status !== 408, servedModel); }
+      // Only a context overflow gets here with a free Bedrock step: refused before any work.
       if (freeBedrock) { await releaseFreeBedrock(requestId); }
       const errorText = await response.text();
       await track(response.status, errorText, servedModel);
@@ -428,7 +433,7 @@ export async function POST(req: NextRequest) {
       const input = catalogPrice?.inputPerMillion; const output = catalogPrice?.outputPerMillion;
       const measuredCost = isFreeModel ? 0 : provider === 'openrouter' && usage.cost !== undefined ? Math.ceil(usage.cost * 1_000_000)
         : input != null && output != null ? usageCostMicros(usage, input, output, input * (modelCapabilities(servedModel).cache?.readMultiplier ?? 1), input * (modelCapabilities(servedModel).cache?.writeMultiplier ?? 1)) : null;
-      const data = { userId: user.id, chatId, client, cacheReadTokens: usage.prompt_tokens_details?.cached_tokens || 0, cacheWriteTokens: usage.prompt_tokens_details?.cache_creation_input_tokens || 0, model: servedModel, requestedModel, requestId, promptTokens, completionTokens, source: usageSource,
+      const data = { userId: user.id, chatId, client, cacheReadTokens: usage.prompt_tokens_details?.cached_tokens || 0, cacheWriteTokens: usage.prompt_tokens_details?.cache_creation_input_tokens || 0, model: servedModel, requestedModel, requestId: usageRequestId, promptTokens, completionTokens, source: usageSource,
         imageCount: images, region: provider === 'bedrock' ? modelCapabilities(trackedModel).region || process.env.AWS_REGION || 'us-east-1'
           : usageSource === 'openrouter' ? usage.host ?? metadata?.host : null,
         generationId: metadata?.generationId, finishReason: metadata?.finishReason, streamError: metadata?.streamError,
