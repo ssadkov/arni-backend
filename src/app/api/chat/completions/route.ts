@@ -23,7 +23,7 @@ import { BudgetError, reserveBudget, settleBudget } from '@/lib/budget';
 import { applyMarkup, markupPercentFor } from '@/lib/billingMarkup';
 import { CONTEXT_ERROR_MESSAGE, isContextError } from '@/lib/llm/contextError';
 import { budgetPrice, managedBody, type BudgetBody } from '@/lib/budgetPricing';
-import { openRouterResponseMetadata, validUsage, withHost, type OpenRouterResponseMetadata, type ReportedUsage, type StreamMetadata } from '@/lib/budgetPolicy';
+import { NOT_BILLED_HEADER, openRouterResponseMetadata, validUsage, withHost, type OpenRouterResponseMetadata, type ReportedUsage, type StreamMetadata } from '@/lib/budgetPolicy';
 import { usageStream } from '@/lib/usageStream';
 import { MAX_CHAT_BYTES, screenshotCount } from '@/lib/llm/vision';
 import { usageCostMicros } from '@/lib/budgetPolicy';
@@ -33,6 +33,8 @@ import { freeRequestBody, routerCatalog, routerModel, zeroPrice } from '@/lib/ll
 import { requestClient } from '@/lib/requestClient';
 import { retryEmptyStream } from '@/lib/llm/emptyStreamRetry';
 import { currentModelId, planMarkupPercent, planRouterModels, tariffPlan } from '@/lib/tariffs';
+import { FREE_BEDROCK_PICKER_ID, hasPaidAccess, isFreeBedrockPick, releaseFreeBedrock, reserveFreeBedrock, settleFreeBedrock } from '@/lib/freeBedrock';
+import { pickFreeModels } from '@/lib/modelPicker';
 
 export const maxDuration = 300;
 
@@ -58,6 +60,13 @@ async function pickedGemini(body: Record<string, unknown>, model: string): Promi
   return picked?.response ?? Response.json({ error: { code: 'gemini_unavailable', message: 'Gemini сейчас недоступна или исчерпала лимит. Выберите другую модель.' } }, { status: 503 });
 }
 
+/** The OpenRouter free model that answers when the free Bedrock model cannot. */
+async function freeBedrockSubstitute(images: boolean): Promise<string> {
+  const free = pickFreeModels((await routerCatalog()).filter(model => zeroPrice(model) && model.id.endsWith(':free') && (!images || model.architecture?.input_modalities?.includes('image'))));
+  if (!free.length) { throw new BudgetError('model_unavailable', 'Бесплатные модели сейчас недоступны. Повторите позже.', 503); }
+  return free[0].id;
+}
+
 export async function POST(req: NextRequest) {
   const startedAt = Date.now();
   const requestId = crypto.randomUUID();
@@ -68,6 +77,10 @@ export async function POST(req: NextRequest) {
   let trackedModel = 'unknown';
   let routedFrom: string | null = null;
   let budgetReservationId: string | null = null;
+  // Bedrock model serving this step free of charge; its cost is booked against the giveaway caps.
+  let freeBedrock: string | null = null;
+  // The usage row's id. A free answer given after an unclear AWS failure needs its own row next to the kept reservation.
+  let usageRequestId = requestId;
   // Provider cost of the prompt alone, charged when an answer ends without usage.
   let promptEstimateMicros: number | undefined;
   let upstreamDispatched = false;
@@ -130,10 +143,29 @@ export async function POST(req: NextRequest) {
     } catch { return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 }); }
     if (!body || typeof body !== 'object' || Array.isArray(body)) { return NextResponse.json({ error: 'Invalid request' }, { status: 400 }); }
     const budget = await prisma.accountBudget.findUnique({ where: { userId: user.id } });
+    let freeSteps: FreeStepSnapshot | null = null;
+    // The free Bedrock model: one of the daily free steps, within its own caps. Past a cap, on a paying
+    // account, or with a screenshot (the model reads text only), the step goes to an OpenRouter free model instead.
+    const freeBedrockPick = isFreeBedrockPick(body.model);
+    if (freeBedrockPick) {
+      requestedModel = FREE_BEDROCK_PICKER_ID;
+      freeSteps = await reserveFreeStep(user.id);
+      if (!freeSteps) {
+        const fresh = await prisma.user.findUnique({ where: { id: user.id } });
+        await track(429, 'free_daily_limit');
+        return freeLimitResponse(freeStepSnapshot(fresh ?? user));
+      }
+      reservedUserId = user.id;
+      const hasImage = Array.isArray(body.messages) && body.messages.some((message: { content?: unknown }) =>
+        Array.isArray(message?.content) && message.content.some((part: { type?: unknown }) => part?.type === 'image_url'));
+      const reservation = hasImage || hasPaidAccess(budget) ? null : await reserveFreeBedrock({ userId: user.id, requestId, chatId, client, body });
+      freeBedrock = reservation?.model ?? null;
+      if (reservation) { body = reservation; } else { body.model = await freeBedrockSubstitute(hasImage); }
+    }
     // Explicit catalog IDs determine the route; account preference only chooses a default.
-    const provider = isNearId(body.model) ? 'near' : typeof body.model === 'string' && (body.model.includes('/') || body.model.endsWith(':free')) ? 'openrouter' : resolveLlmProvider('BEDROCK');
+    let provider = isNearId(body.model) ? 'near' : typeof body.model === 'string' && (body.model.includes('/') || body.model.endsWith(':free')) ? 'openrouter' : resolveLlmProvider('BEDROCK');
     trackedSource = usageSource = provider;
-    requestedModel = typeof body.model === 'string' ? body.model.slice(0, 200) : 'unknown';
+    if (!freeBedrockPick) { requestedModel = typeof body.model === 'string' ? body.model.slice(0, 200) : 'unknown'; }
     // A retired DeepSeek id is served by its successor; the log keeps what the client asked for.
     if (typeof body.model === 'string') { body.model = currentModelId(body.model); }
     body = managedBody(body as BudgetBody, true);
@@ -167,7 +199,7 @@ export async function POST(req: NextRequest) {
       }
       body.model = TRIAL_MODEL;
     }
-    const isFreeModel = provider === 'openrouter' && typeof body.model === 'string' && isFreeRouterId(body.model);
+    let isFreeModel = provider === 'openrouter' && typeof body.model === 'string' && isFreeRouterId(body.model);
     if (provider === 'openrouter' && !geminiPick) {
       await routerModel(body.model, images > 0);
       if (isFreeModel) { body.provider = { max_price: { prompt: 0, completion: 0, request: 0 }, require_parameters: true }; }
@@ -186,7 +218,7 @@ export async function POST(req: NextRequest) {
       }, { status: 403 });
     }
 
-    if (!budget && provider === 'bedrock' && user.tokenBalance <= 0) {
+    if (!budget && !freeBedrock && provider === 'bedrock' && user.tokenBalance <= 0) {
       const message = 'На балансе закончились токены для Claude через Bedrock.';
       await track(402, message);
       return NextResponse.json({
@@ -194,8 +226,8 @@ export async function POST(req: NextRequest) {
       }, { status: 402 });
     }
 
-    let forcedBedrockModel: string | undefined;
-    if (provider === 'bedrock' && (budget || await prisma.bedrockModel.count() > 0)) {
+    let forcedBedrockModel: string | undefined = freeBedrock ?? undefined;
+    if (provider === 'bedrock' && !freeBedrock && (budget || await prisma.bedrockModel.count() > 0)) {
       const allowed = await modelIdForUser(user.id, user.bedrockModelId, budget ? body.model : undefined);
       if (!allowed) {
         const message = 'Модель Bedrock не разрешена для этого аккаунта. Обновите список моделей или обратитесь к администратору.';
@@ -209,10 +241,9 @@ export async function POST(req: NextRequest) {
       body.model = allowed;
     }
 
-    let freeSteps: FreeStepSnapshot | null = null;
     // A promotional $0 model does not spend the daily step counter. A later fallback onto a :free model does.
     const spendsFreeStep = isFreeModel && typeof body.model === 'string' && !isPromoFreeId(body.model);
-    if (spendsFreeStep) {
+    if (spendsFreeStep && !reservedUserId) {
       freeSteps = await reserveFreeStep(user.id);
       if (!freeSteps) {
         const fresh = await prisma.user.findUnique({ where: { id: user.id } });
@@ -243,7 +274,7 @@ export async function POST(req: NextRequest) {
 
     // 4. Выбранный провайдер. Ответ всегда в формате OpenAI, чтобы редактор не менялся.
     // The DeepSeek test is paid by Arni, not from the account's budget.
-    if (budget && !isFreeModel && !trialPick) {
+    if (budget && !isFreeModel && !trialPick && !freeBedrock) {
       const model = forcedBedrockModel || body.model;
       if (typeof model !== 'string' || !model) { throw new BudgetError('invalid_model', 'Выберите модель.', 400); }
       const price = await budgetPrice(body, provider, model);
@@ -254,7 +285,7 @@ export async function POST(req: NextRequest) {
       promptEstimateMicros = price.promptMicros;
       if (paidRouter) { body.usage = { include: true }; }
     }
-    const catalogPrice = provider === 'bedrock' && forcedBedrockModel
+    let catalogPrice = provider === 'bedrock' && forcedBedrockModel
       ? await prisma.bedrockModel.findUnique({ where: { id: forcedBedrockModel } }) : null;
     const deepSeekKey = paidRouter ? paidDeepSeekKey() : trialPick ? process.env.OPENROUTER_TRIAL_API_KEY : undefined;
     upstreamDispatched = true;
@@ -263,6 +294,29 @@ export async function POST(req: NextRequest) {
       : provider === 'near' ? await completeWithNear(body)
       : geminiPick ? await pickedGemini(body, geminiPick)
       : await completeWithOpenRouter(await freeRequestBody(body), deepSeekKey);
+
+    // The free Bedrock step failed: an OpenRouter free model answers under the same free step. A refusal costs
+    // nothing and releases the reservation; after a timeout or a lost connection AWS may have billed, so it stays.
+    // A context overflow stays an error, because the same history will not fit elsewhere either.
+    if (freeBedrock && !response.ok) {
+      const errorText = await response.clone().text();
+      if (!isContextError(response.status, errorText)) {
+        if (response.headers.get(NOT_BILLED_HEADER) || response.status < 500 && response.status !== 408) { await releaseFreeBedrock(requestId); }
+        else { usageRequestId = `${requestId}-free`; }
+        await track(response.status, errorText);
+        freeBedrock = null;
+        forcedBedrockModel = undefined;
+        catalogPrice = null;
+        provider = 'openrouter';
+        trackedSource = usageSource = provider;
+        isFreeModel = true;
+        const substitute = await freeBedrockSubstitute(false);
+        const candidates = (await routerCatalog()).filter(model => zeroPrice(model)).map(model => model.id);
+        body.model = trackedModel = (await routeFreeModel(substitute, candidates)).model;
+        body.provider = { max_price: { prompt: 0, completion: 0, request: 0 }, require_parameters: true };
+        response = await completeWithOpenRouter(await freeRequestBody(body));
+      }
+    }
 
     // One extra hop when OpenRouter refuses a free model. The failed attempt is logged,
     // then the next healthy free model is tried once.
@@ -334,6 +388,8 @@ export async function POST(req: NextRequest) {
     if (!response.ok) {
       if (budgetReservationId) { // NEAR answered with an error instead of a completion: the user pays nothing, whatever the status.
         await settleBudget(budgetReservationId, null, provider === 'near' || response.status >= 400 && response.status < 500 && response.status !== 408, servedModel); }
+      // Only a context overflow gets here with a free Bedrock step: refused before any work.
+      if (freeBedrock) { await releaseFreeBedrock(requestId); }
       const errorText = await response.text();
       await track(response.status, errorText, servedModel);
       if (reservedUserId) {
@@ -356,6 +412,7 @@ export async function POST(req: NextRequest) {
       response = held.response;
     }
 
+    if (freeBedrockPick && !freeBedrock) { routedFrom = FREE_BEDROCK_PICKER_ID; }
     await track(response.status, null, servedModel);
     // The client shows which model actually answered when a free model was replaced.
     const servedHeaders: Record<string, string> = routedFrom ? { 'X-Arni-Served-Model': servedModel, 'X-Arni-Routed-From': routedFrom } : {};
@@ -364,6 +421,10 @@ export async function POST(req: NextRequest) {
     reservedUserId = null;
 
     const persistUsage = async (usage: ReportedUsage | null, metadata?: OpenRouterResponseMetadata, providerLookup = false) => {
+      if (freeBedrock) {
+        await settleFreeBedrock(requestId, usage);
+        return;
+      }
       if (budgetReservationId) {
         await settleBudget(budgetReservationId, usage, false, servedModel, { ...metadata, providerLookup, promptEstimateMicros });
         return;
@@ -378,7 +439,7 @@ export async function POST(req: NextRequest) {
       const input = catalogPrice?.inputPerMillion; const output = catalogPrice?.outputPerMillion;
       const measuredCost = isFreeModel ? 0 : provider === 'openrouter' && usage.cost !== undefined ? Math.ceil(usage.cost * 1_000_000)
         : input != null && output != null ? usageCostMicros(usage, input, output, input * (modelCapabilities(servedModel).cache?.readMultiplier ?? 1), input * (modelCapabilities(servedModel).cache?.writeMultiplier ?? 1)) : null;
-      const data = { userId: user.id, chatId, client, cacheReadTokens: usage.prompt_tokens_details?.cached_tokens || 0, cacheWriteTokens: usage.prompt_tokens_details?.cache_creation_input_tokens || 0, model: servedModel, requestedModel, requestId, promptTokens, completionTokens, source: usageSource,
+      const data = { userId: user.id, chatId, client, cacheReadTokens: usage.prompt_tokens_details?.cached_tokens || 0, cacheWriteTokens: usage.prompt_tokens_details?.cache_creation_input_tokens || 0, model: servedModel, requestedModel, requestId: usageRequestId, promptTokens, completionTokens, source: usageSource,
         imageCount: images, region: provider === 'bedrock' ? modelCapabilities(trackedModel).region || process.env.AWS_REGION || 'us-east-1'
           : usageSource === 'openrouter' ? usage.host ?? metadata?.host : null,
         generationId: metadata?.generationId, finishReason: metadata?.finishReason, streamError: metadata?.streamError,
@@ -452,6 +513,10 @@ export async function POST(req: NextRequest) {
     if (budgetReservationId) {
       try { await settleBudget(budgetReservationId, null, !upstreamDispatched); }
       catch { console.error('Budget remains pending; reconciliation required'); }
+    }
+    if (freeBedrock && !upstreamDispatched) {
+      try { await releaseFreeBedrock(requestId); }
+      catch { console.error('Free Bedrock estimate stays booked'); }
     }
     if (reservedUserId) {
       try {

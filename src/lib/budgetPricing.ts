@@ -3,7 +3,7 @@ import { BudgetError } from './budget';
 import { costMicros } from './budgetPolicy';
 import { screenshotCount, supportsScreenshots, conservativeInputTokenBound } from './llm/vision';
 import { FREE_MAX_OUTPUT_TOKENS, managedOutputLimit, modelCapabilities } from './llm/modelCapabilities';
-import { countBedrockInput } from './llm/bedrock';
+import { countBedrockInput, toConverse } from './llm/bedrock';
 import { isFreeRouterId } from './llm/freeModels.js';
 import { routerModel, routerCacheMode, type RouterModel } from './llm/openRouterCatalog';
 import { isDeepSeekPick, PAID_DEEPSEEK_MODEL, TRIAL_MAX_OUTPUT_TOKENS, trialProvider } from './llm/trialModel';
@@ -19,6 +19,9 @@ export type BudgetBody = {
 	usage?: { include: boolean };
 };
 
+/** Far above any real conversation; each empty call grows about fifty times when it is converted for Bedrock. */
+const MAX_TOOL_CALLS = 5000;
+
 /** Allow embedded screenshots for Bedrock; strip unsupported billable request options. */
 export function managedBody(body: BudgetBody, allowImages = false): BudgetBody {
 	const textContent = (content: unknown) => content == null || typeof content === 'string' || (Array.isArray(content)
@@ -29,6 +32,13 @@ export function managedBody(body: BudgetBody, allowImages = false): BudgetBody {
 		throw new BudgetError('unsupported_request', allowImages
 			? 'Поддерживаются текст, PNG/JPEG и инструменты агента. Другие форматы и платные серверные инструменты недоступны.'
 			: 'Для этого провайдера поддерживаются текст и инструменты агента. Для скриншотов выберите Claude через Bedrock.', 400);
+	}
+	let toolCalls = 0;
+	for (const { tool_calls: calls } of body.messages) {
+		if (calls == null) { continue; }
+		if (!Array.isArray(calls) || calls.some(call => !call || typeof call !== 'object') || (toolCalls += calls.length) > MAX_TOOL_CALLS) {
+			throw new BudgetError('unsupported_request', 'Некорректная история вызовов инструментов. Сожмите историю или начните новый чат.', 400);
+		}
 	}
 	// The client resends every screenshot each step; keep the newest instead of refusing the request.
 	if (allowImages) { body = { ...body, messages: pruneScreenshots(body.messages) }; }
@@ -106,7 +116,7 @@ export async function budgetPrice(body: BudgetBody, source: string, model: strin
 		// Screenshots need the count; for text a failed count only means the larger byte-based reservation.
 		: source === 'bedrock' && modelCapabilities(model).countsInputTokens ? await countBedrockInput(body, model).catch(() => undefined)
 		: undefined;
-	const promptUpperBound = counted ?? conservativeInputTokenBound(body.messages, body.tools);
+	const promptUpperBound = counted ?? conservativeInputTokenBound(body.messages, body.tools, source === 'bedrock' ? toConverse(body as Parameters<typeof toConverse>[0], model) : undefined);
 	if (counted !== undefined && modelCapabilities(model).countsInputTokens && counted > contextWindow) {
 		throw new BudgetError('context_too_large', 'Запрос превышает предел размера для выбранной модели. Сожмите историю или выберите модель с большим контекстом.', 400);
 	}
