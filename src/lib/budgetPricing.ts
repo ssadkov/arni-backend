@@ -21,17 +21,25 @@ export type BudgetBody = {
 
 /** Far above any real conversation; each empty call grows about fifty times when it is converted for Bedrock. */
 const MAX_TOOL_CALLS = 5000;
+/**
+ * Agents resend the whole history, two or more messages a step, so a long session passes 2000 well inside a 1M context.
+ * MAX_CHAT_BYTES already bounds the body; this only stops floods of tiny messages.
+ */
+const MAX_MESSAGES = 10_000;
 
 /** Allow embedded screenshots for Bedrock; strip unsupported billable request options. */
 export function managedBody(body: BudgetBody, allowImages = false): BudgetBody {
 	const textContent = (content: unknown) => content == null || typeof content === 'string' || (Array.isArray(content)
 		&& content.every(part => part && typeof part === 'object' && (part.type === 'text' && typeof part.text === 'string' || allowImages && part.type === 'image_url')));
-	if (!body || typeof body !== 'object' || !Array.isArray(body.messages) || !body.messages.length || body.messages.length > 2000
+	if (!body || typeof body !== 'object' || !Array.isArray(body.messages) || !body.messages.length
 		|| body.messages.some(message => !message || !textContent(message.content))
 		|| (body.tools && (!Array.isArray(body.tools) || body.tools.some(tool => tool.type !== 'function')))) {
 		throw new BudgetError('unsupported_request', allowImages
 			? 'Поддерживаются текст, PNG/JPEG и инструменты агента. Другие форматы и платные серверные инструменты недоступны.'
 			: 'Для этого провайдера поддерживаются текст и инструменты агента. Для скриншотов выберите Claude через Bedrock.', 400);
+	}
+	if (body.messages.length > MAX_MESSAGES) {
+		throw new BudgetError('history_too_long', 'В чате слишком много сообщений. Начните новый чат: файлы проекта сохранятся.', 400);
 	}
 	let toolCalls = 0;
 	for (const { tool_calls: calls } of body.messages) {

@@ -194,6 +194,11 @@ async function main() {
 		const large = Buffer.from(png, 'base64'); large.writeUInt32BE(9000, 16);
 		assert.throws(() => managedBody({ messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: `data:image/png;base64,${large.toString('base64')}` } }] }] }, true));
 	});
+	await check('a long agent history passes and an excessive one names the real reason', async () => {
+		const history = count => ({ messages: Array.from({ length: count }, () => ({ role: 'user', content: 'x' })) });
+		assert.equal(managedBody(history(2001), true).messages.length, 2001);
+		assert.throws(() => managedBody(history(10_001), true), error => error.code === 'history_too_long');
+	});
 	await check('rate snapshot and requested/served model persist after catalog changes', async () => {
 		const id = crypto.randomUUID(); const reservation = await reserveBudget(userId, model, 'bedrock', 10000, 3, 15, { requestId: id, requestedModel: 'picker-label', imageCount: 1, region: 'us-east-1' });
 		await prisma.bedrockModel.update({ where: { id: model }, data: { inputPerMillion: 99, outputPerMillion: 99 } });
