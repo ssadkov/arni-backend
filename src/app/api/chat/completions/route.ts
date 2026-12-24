@@ -22,6 +22,7 @@ import { chatIdHeader } from '@/lib/chatIdHeader';
 import { BudgetError, reserveBudget, settleBudget } from '@/lib/budget';
 import { applyMarkup, markupPercentFor } from '@/lib/billingMarkup';
 import { CONTEXT_ERROR_MESSAGE, isContextError } from '@/lib/llm/contextError';
+import { providerCreditError } from '@/lib/llm/providerCredit';
 import { budgetPrice, managedBody, type BudgetBody } from '@/lib/budgetPricing';
 import { NOT_BILLED_HEADER, openRouterResponseMetadata, validUsage, withHost, type OpenRouterResponseMetadata, type ReportedUsage, type StreamMetadata } from '@/lib/budgetPolicy';
 import { usageStream } from '@/lib/usageStream';
@@ -395,6 +396,14 @@ export async function POST(req: NextRequest) {
       if (reservedUserId) {
         freeSteps = await releaseFreeStep(reservedUserId);
         reservedUserId = null;
+      }
+      // The log keeps OpenRouter's own text; the client is told that the fault is on Arni's side.
+      const creditError = providerCreditError(usageSource, response.status, errorText);
+      if (creditError) {
+        return new NextResponse(creditError.body, {
+          status: creditError.status,
+          headers: { 'Content-Type': 'application/json', ...(freeSteps ? freeStepHeaders(freeSteps) : {}) },
+        });
       }
       // A provider's context overflow reads as a generic failure; retrying the same request never helps.
       const contextOverflow = isContextError(response.status, errorText);

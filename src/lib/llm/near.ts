@@ -1,3 +1,5 @@
+import { rewrapResponse } from './rewrapResponse';
+
 /**
  * NEAR AI Cloud: open models served from attested TEE hosts, OpenAI-compatible.
  * Arni's server sends plain requests, so this is not end-to-end encryption: never call it that in the UI.
@@ -118,7 +120,7 @@ export async function completeWithNear(body: Record<string, unknown>): Promise<R
 	const headers = new Headers(response.headers);
 	headers.set('X-Llm-Provider', 'near');
 	headers.set('X-Llm-Model', model.id);
-	return new Response(response.body, { status: response.status, headers });
+	return rewrapResponse(response, headers);
 }
 
 function unavailable(): Response {

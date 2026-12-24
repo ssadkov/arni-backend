@@ -1,3 +1,5 @@
+import { rewrapResponse } from './rewrapResponse';
+
 /**
  * Free-tier Google AI Studio (Gemini) as a reserve for OpenRouter's shared daily :free pool.
  * It is never offered in the picker: the route calls it only after OpenRouter refused a free model.
@@ -140,7 +142,7 @@ export async function completeWithGemini(body: ChatBody, models: readonly string
 		headers.set('X-Llm-Provider', 'gemini');
 		headers.set('X-Llm-Model', model);
 		const stream = body.stream && response.body ? normalizeGeminiToolStream(response.body) : response.body;
-		return { response: new Response(stream, { status: response.status, headers }), model };
+		return { response: rewrapResponse(response, headers, stream), model };
 	}
 	return null;
 }
