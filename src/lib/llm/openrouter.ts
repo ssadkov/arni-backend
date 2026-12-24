@@ -1,4 +1,5 @@
 import { routerCacheMode } from './openRouterCatalog';
+import { rewrapResponse } from './rewrapResponse';
 
 /** Rolling text-prefix marker. Unsupported models receive no cache controls. */
 export function cachedRouterBody(body: any) {
@@ -41,5 +42,5 @@ export async function completeWithOpenRouter(body: unknown, apiKey = process.env
 	if (model) {
 		headers.set('X-Llm-Model', model);
 	}
-	return new Response(response.body, { status: response.status, headers });
+	return rewrapResponse(response, headers);
 }
