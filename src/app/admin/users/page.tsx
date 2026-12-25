@@ -1,149 +1,102 @@
-import Link from 'next/link';
-import prisma from '@/lib/prisma';
 import { billingRates, formatBillingRub } from '@/lib/billingCurrency';
+import { listUsers, USER_FILTERS, USER_SORTS, USERS_PER_PAGE, type UserFilter, type UserRow, type UserSort } from '@/lib/adminOverview';
+import { deepSeekBonusConfig, deepSeekBonusReport } from '@/lib/deepSeekBonus';
 import { freeStepSnapshot } from '@/lib/freeSteps';
-import ProviderSelect from './ProviderSelect';
-import UserActions from './UserActions';
+import { tariffPlan } from '@/lib/tariffs';
 import DeepSeekBonusGrant from './DeepSeekBonusGrant';
-import { deepSeekBonusReport } from '@/lib/deepSeekBonus';
-import type { Prisma } from '@prisma/client';
+import { ago, Badge, Chips, dayOf, num, PageTitle, Panel, Problem, Table, UserLink } from '../ui';
 
 export const dynamic = 'force-dynamic';
 
-export default async function UsersPage() {
-  let users: Prisma.UserGetPayload<{ include: { identities: true; budget: true } }>[] = [];
-  let dbError = false;
-  const spentByUser = new Map<string, number>();
-  const ratesPromise = billingRates();
-  const reportPromise = deepSeekBonusReport().catch(() => null);
+const FILTER_LABELS: Record<UserFilter, string> = { all: 'Все', plan: 'С тарифом', balance: 'С балансом', expired: 'Срок истёк', free: 'Бесплатно', banned: 'Заблокированы' };
+const SORT_LABELS: Record<UserSort, string> = { new: 'Новые', active: 'Недавно заходили', spend: 'Больше тратят', balance: 'Больше остаток' };
 
-  try {
-    const [found, spend] = await Promise.all([
-      prisma.user.findMany({
-        orderBy: { createdAt: 'desc' },
-        include: { identities: true, budget: true }
-      }),
-      prisma.usageLog.groupBy({
-        by: ['userId'],
-        where: { NOT: { model: { endsWith: ':free' } }, OR: [{ accounting: null }, { accounting: 'legacy' }] },
-        _sum: { promptTokens: true, completionTokens: true },
-      }),
-    ]);
-    users = found;
-    for (const row of spend) {
-      spentByUser.set(row.userId, (row._sum.promptTokens || 0) + (row._sum.completionTokens || 0));
-    }
-  } catch {
-    dbError = true;
-  }
-  const [rates, bonus] = await Promise.all([ratesPromise, reportPromise]);
-  const money = (micros: number) => formatBillingRub(micros, rates.RUB);
+type Params = { q?: string | string[]; show?: string | string[]; sort?: string | string[]; page?: string | string[] };
+const one = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? '';
 
-  return (
-    <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <h2 className="text-2xl font-bold text-gray-800">Управление пользователями</h2>
-        <button className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-md font-medium transition disabled:opacity-50" disabled={dbError}>
-          + Добавить вручную
-        </button>
-      </div>
+function Access({ user, now, money }: { user: UserRow; now: Date; money: (micros: number) => string }) {
+	const plan = user.planId && user.paidUntil && user.paidUntil > now ? tariffPlan(user.planId)?.title ?? user.planId : null;
+	const left = user.balanceMicros ?? 0;
+	const expired = user.validUntil !== null && user.validUntil <= now;
+	return (
+		<div className="space-y-0.5">
+			{user.isBanned && <Badge tone="red">Заблокирован</Badge>}
+			{plan && <div><Badge tone="blue">{plan}</Badge> <span className="text-xs text-gray-500">до {dayOf(user.paidUntil!)}</span></div>}
+			{user.validUntil && (left !== 0 || !plan) && <div className="whitespace-nowrap">
+				<span className="font-medium tabular-nums">{money(left)}</span>{' '}
+				{user.enabled === false ? <Badge tone="amber">пауза</Badge> : expired && !plan ? <Badge tone="red">срок истёк {dayOf(user.validUntil)}</Badge>
+					: !plan && <span className="text-xs text-gray-500">{user.validUntil.getUTCFullYear() >= 2099 ? 'без срока' : `до ${dayOf(user.validUntil)}`}</span>}
+			</div>}
+			{!user.validUntil && !user.isBanned && <span className="text-gray-500">Бесплатно</span>}
+			{user.proWaitlistAt && !plan && <div><Badge tone="amber">ждёт тариф</Badge></div>}
+		</div>
+	);
+}
 
-      {bonus ? <div className="bg-white rounded-xl border border-gray-100 p-4 space-y-2">
-        <h3 className="font-semibold">Бонус DeepSeek</h3>
-        <p className="text-sm text-gray-600">Начислено {money(bonus.grantedMicros)} · Потрачено {money(bonus.spentMicros)} · Доступный остаток {money(bonus.remainingMicros)}</p>
-        <p className="text-sm text-gray-600">Использовали {bonus.spendingAccounts} из {bonus.accounts}</p>
-        <DeepSeekBonusGrant />
-      </div> : null}
+export default async function UsersPage({ searchParams }: { searchParams: Promise<Params> }) {
+	const params = await searchParams;
+	const q = one(params.q).trim().slice(0, 200);
+	const filter = USER_FILTERS.find(item => item === one(params.show)) ?? 'all';
+	const sort = USER_SORTS.find(item => item === one(params.sort)) ?? 'new';
+	const page = Math.min(10_000, Math.max(1, Math.floor(Number(one(params.page))) || 1));
+	const now = new Date();
+	const [list, rates, bonus] = await Promise.all([listUsers({ q, filter, sort, page }, now).catch(() => null), billingRates(), deepSeekBonusReport().catch(() => null)]);
+	const money = (micros: number) => formatBillingRub(micros, rates.RUB, 0);
+	const link = (change: { show?: UserFilter; sort?: UserSort; page?: number }) => {
+		const next = { show: filter, sort, page: 1, ...change };
+		const query = new URLSearchParams({ ...(q && { q }), ...(next.show !== 'all' && { show: next.show }), ...(next.sort !== 'new' && { sort: next.sort }), ...(next.page > 1 && { page: String(next.page) }) });
+		return `/admin/users${query.size ? `?${query}` : ''}`;
+	};
+	const total = list?.counts[filter] ?? 0;
+	const pages = Math.max(1, Math.ceil(total / USERS_PER_PAGE));
+	const campaign = deepSeekBonusConfig();
 
-      {dbError && (
-        <div className="bg-red-50 border-l-4 border-red-500 p-4 text-red-700">
-          <p>База данных не подключена. Отображается пустой список.</p>
-        </div>
-      )}
+	return (
+		<div className="space-y-4">
+			<PageTitle title="Пользователи" note={q ? `Поиск: «${q}», найдено ${num(list?.counts.all ?? 0)}` : 'Нажмите на почту, чтобы открыть карточку: баланс, тариф, ошибки'}>
+				<form action="/admin/users" role="search" className="flex gap-2">
+					{filter !== 'all' && <input type="hidden" name="show" value={filter} />}
+					{sort !== 'new' && <input type="hidden" name="sort" value={sort} />}
+					<input name="q" type="search" key={q} defaultValue={q} aria-label="Почта или ID" placeholder="Почта или ID" className="w-56 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm" />
+					<button className="rounded-md bg-slate-900 px-3 py-1.5 text-sm text-white hover:bg-slate-700">Найти</button>
+				</form>
+			</PageTitle>
 
-      <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
-        <table className="min-w-full divide-y divide-gray-200">
-          <thead className="bg-gray-50">
-            <tr>
-              <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Пользователь</th>
-              <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Провайдеры</th>
-              <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Токены</th>
-              <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Бесплатные шаги</th>
-              <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Модель</th>
-              <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Тариф</th>
-              <th scope="col" className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Действия</th>
-            </tr>
-          </thead>
-          <tbody className="bg-white divide-y divide-gray-200">
-            {users.length === 0 && !dbError && (
-              <tr>
-                <td colSpan={7} className="px-6 py-8 text-center text-gray-500">
-                  Пользователей пока нет.
-                </td>
-              </tr>
-            )}
-            {users.map((user) => {
-              const steps = freeStepSnapshot(user);
-              const spent = spentByUser.get(user.id) || 0;
-              return (
-              <tr key={user.id} className="hover:bg-gray-50">
-                <td className="px-6 py-4 whitespace-nowrap">
-                  <div className="flex items-center">
-                    <div className="h-10 w-10 rounded-full bg-indigo-100 flex items-center justify-center text-indigo-700 font-bold">
-                      {user.email.charAt(0).toUpperCase()}
-                    </div>
-                    <div className="ml-4">
-                      <div className="text-sm font-medium text-gray-900">{user.email}</div>
-                      <div className="text-sm text-gray-500">ID: {user.id.slice(0, 8)}...</div>
-                    </div>
-                  </div>
-                </td>
-                <td className="px-6 py-4 whitespace-nowrap">
-                  <div className="flex space-x-2">
-                    {user.identities.map(id => (
-                      <span key={id.id} className="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-red-100 text-red-800">
-                        {id.provider}
-                      </span>
-                    ))}
-                  </div>
-                </td>
-                <td className="px-6 py-4 whitespace-nowrap">
-                  {user.budget && <div className="text-sm font-mono text-indigo-700">API {formatBillingRub(user.budget.balanceMicros, rates.RUB, 2)} {user.budget.enabled ? '' : '(пауза)'}</div>}
-                  <div className="text-sm text-gray-900 font-mono">токенов {user.tokenBalance.toLocaleString('ru-RU')}</div>
-                  <div className="text-xs text-gray-500 font-mono">потрачено {spent.toLocaleString('ru-RU')}</div>
-                  <div className="text-xs text-gray-500 font-mono">выделено {(user.tokenBalance + spent).toLocaleString('ru-RU')}</div>
-                  <Link href={`/admin/users/${user.id}`} className="text-xs text-indigo-600 hover:text-indigo-800">модели</Link>
-                </td>
-                <td className="px-6 py-4 whitespace-nowrap">
-                  <div className="text-sm text-gray-900 font-mono">{steps.used} / {steps.limit}</div>
-                  <div className="text-xs text-gray-500">сегодня · всего {steps.total.toLocaleString('ru-RU')}</div>
-                </td>
-                <td className="px-6 py-4 whitespace-nowrap">
-                  <ProviderSelect
-                    userId={user.id}
-                    value={user.llmProvider === 'BEDROCK' ? 'bedrock' : 'openrouter'}
-                  />
-                </td>
-                <td className="px-6 py-4 whitespace-nowrap">
-                  <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${user.plan === 'PRO' ? 'bg-purple-100 text-purple-800' : 'bg-gray-100 text-gray-800'}`}>
-                    {user.plan}
-                  </span>
-                  {user.proWaitlistAt && (
-                    <div className="text-xs text-purple-700 mt-1" title={user.proWaitlistContact ?? undefined}>
-                      Ждёт Pro с {new Date(user.proWaitlistAt).toLocaleDateString('ru-RU')}
-                      {user.proWaitlistContact ? ` · ${user.proWaitlistContact}` : ''}
-                    </div>
-                  )}
-                </td>
-                <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                  <UserActions userId={user.id} isBanned={user.isBanned} />
-                </td>
-              </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  );
+			{!list && <Problem>Список не загрузился: запрос к базе не прошёл.</Problem>}
+
+			<div className="flex flex-wrap items-center justify-between gap-3">
+				<Chips items={USER_FILTERS.map(item => ({ label: FILTER_LABELS[item], href: link({ show: item }), active: item === filter, count: list?.counts[item] }))} />
+				<div className="flex flex-wrap items-center gap-2 text-sm text-gray-500">Сначала: <Chips items={USER_SORTS.map(item => ({ label: SORT_LABELS[item], href: link({ sort: item }), active: item === sort }))} /></div>
+			</div>
+
+			<Panel flush>
+				<Table head={['Пользователь', 'Доступ', 'Последний запрос', { label: 'Запросов за 30 дней', right: true }, { label: 'Себестоимость', right: true }, { label: 'Бесплатные шаги', right: true }]}
+					empty={list && list.rows.length === 0 ? (q ? 'Никого не нашли. Проверьте почту или уберите фильтр.' : 'Здесь пока никого нет.') : null}>
+					{list?.rows.map(user => {
+						const steps = freeStepSnapshot(user, now);
+						return (
+							<tr key={user.id} className="align-top hover:bg-gray-50">
+								<td className="min-w-52 px-4 py-3"><UserLink id={user.id} email={user.email} /><div className="text-xs text-gray-500">{user.providers ?? 'вход не привязан'}, с {dayOf(user.createdAt)}</div></td>
+								<td className="px-4 py-3"><Access user={user} now={now} money={money} /></td>
+								<td className="px-4 py-3 whitespace-nowrap text-gray-600">{ago(user.lastAt, now)}</td>
+								<td className="px-4 py-3 text-right tabular-nums">{num(user.requests)}</td>
+								<td className="px-4 py-3 text-right whitespace-nowrap tabular-nums">{user.providerMicros ? money(user.providerMicros) : '—'}</td>
+								<td className="px-4 py-3 text-right whitespace-nowrap tabular-nums">{steps.used} из {steps.limit}<div className="text-xs text-gray-500">всего {num(steps.total)}</div></td>
+							</tr>
+						);
+					})}
+				</Table>
+			</Panel>
+
+			{pages > 1 && <div className="flex items-center gap-3 text-sm text-gray-600">
+				<Chips items={[...(page > 1 ? [{ label: 'Назад', href: link({ page: page - 1 }), active: false }] : []), ...(page < pages ? [{ label: 'Дальше', href: link({ page: page + 1 }), active: false }] : [])]} />
+				Страница {page} из {pages}
+			</div>}
+
+			{bonus && campaign && campaign.expiresAt > now && <Panel title="Бонус DeepSeek">
+				<p className="mb-2 text-sm text-gray-600">Начислено {money(bonus.grantedMicros)}, потрачено {money(bonus.spentMicros)}, осталось {money(bonus.remainingMicros)}. Пользовались {bonus.spendingAccounts} из {bonus.accounts}.</p>
+				<DeepSeekBonusGrant />
+			</Panel>}
+		</div>
+	);
 }

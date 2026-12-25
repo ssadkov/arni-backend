@@ -39,6 +39,8 @@ export interface DailyFinancePoint {
 	providerRub: number;
 	openRouterRub: number;
 	bedrockRub: number;
+	/** NEAR, OpenAI and any later provider, so the stack adds up to providerRub. */
+	otherRub: number;
 }
 
 export interface DailyActivityPoint {
@@ -635,6 +637,7 @@ export async function loadAdminDashboard(days: DashboardDays, now = new Date()):
 			providerRub: microsToRub(item?.providerMicros ?? 0, rubPerUsd),
 			openRouterRub: microsToRub(item?.openRouterProviderMicros ?? 0, rubPerUsd),
 			bedrockRub: microsToRub(item?.bedrockProviderMicros ?? 0, rubPerUsd),
+			otherRub: microsToRub(Math.max(0, (item?.providerMicros ?? 0) - (item?.openRouterProviderMicros ?? 0) - (item?.bedrockProviderMicros ?? 0)), rubPerUsd),
 		};
 	});
 

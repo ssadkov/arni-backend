@@ -22,9 +22,9 @@ function shortName(model: string): string {
 export function OpenRouterStatusFallback() {
 	return (
 		<div className="bg-white rounded-xl border border-gray-100 px-4 py-3 text-xs text-gray-400 flex items-center justify-between">
-			<span>Checking OpenRouter key & default free model…</span>
+			<span>Проверяем OpenRouter…</span>
 			<Link href="/admin/traffic" className="text-indigo-600 hover:text-indigo-800 font-medium">
-				Open traffic →
+				Запросы и ошибки
 			</Link>
 		</div>
 	);
@@ -52,37 +52,37 @@ export default async function OpenRouterStatusStrip() {
 			className={`rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm ${
 				needsAttention
 					? 'bg-amber-50 border-amber-200 text-amber-950'
-					: 'bg-white border-gray-100 text-gray-700'
+					: 'bg-white border-gray-200 text-gray-700'
 			}`}
 		>
 			<div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
 				<span className="inline-flex items-center gap-2 font-medium text-gray-900">
 					<span className={`h-2.5 w-2.5 rounded-full ${DOT_CLASS[active.light]}`} />
 					{fallbackActive
-						? `Free traffic routed to ${shortName(active.model)}`
-						: `Default free: ${shortName(active.model)}`}
+						? `Бесплатные запросы ушли на ${shortName(active.model)}`
+						: `Бесплатная модель: ${shortName(active.model)}`}
 				</span>
 				<span className="text-xs text-gray-600">
-					OpenRouter credit:{' '}
+					Счёт OpenRouter:{' '}
 					<strong className={lowCredit || !key.ok ? 'text-red-700' : 'text-gray-900'}>
 						{!key.ok
-							? 'Unavailable'
+							? 'недоступен'
 							: key.limitRemaining === null
-								? 'n/a'
+								? 'нет данных'
 								: `$${key.limitRemaining.toFixed(2)}`}
 					</strong>
 				</span>
 				<span className="text-xs text-gray-600">
-					Free pool left today:{' '}
+					Бесплатных запросов на сегодня:{' '}
 					<strong className={lowFreePool ? 'text-red-700' : 'text-gray-900'}>
 						{key.freeDailyRemaining === null
-							? 'n/a'
-							: `${key.freeDailyRemaining.toLocaleString('en-US')}${key.freeDailyLimit !== null ? ` / ${key.freeDailyLimit.toLocaleString('en-US')}` : ''}`}
+							? 'нет данных'
+							: `${key.freeDailyRemaining.toLocaleString('ru-RU')}${key.freeDailyLimit !== null ? ` из ${key.freeDailyLimit.toLocaleString('ru-RU')}` : ''}`}
 					</strong>
 				</span>
 			</div>
 			<Link href="/admin/traffic" className="text-xs font-medium text-indigo-600 hover:text-indigo-800 whitespace-nowrap">
-				Open traffic →
+				Запросы и ошибки
 			</Link>
 		</div>
 	);

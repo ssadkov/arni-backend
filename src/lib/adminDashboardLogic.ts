@@ -45,7 +45,7 @@ export function formatShortDay(isoDay: string): string {
 	const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDay);
 	if (!match) { return isoDay; }
 	const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
-	return new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(date);
+	return new Intl.DateTimeFormat('ru-RU', { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(date);
 }
 
 /**
@@ -123,5 +123,5 @@ export function shortModelLabel(model: string): string {
 		.replace(/^us\.anthropic\./, '')
 		.replace(/^stability\./, '')
 		.replace(/-v\d+:\d+$/, '')
-		.replace(/:free$/, ' (free)');
+		.replace(/:free$/, ' (бесплатно)');
 }

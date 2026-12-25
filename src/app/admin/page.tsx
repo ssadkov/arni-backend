@@ -1,387 +1,189 @@
 import Link from 'next/link';
-import { Suspense } from 'react';
+import { Suspense, type ReactNode } from 'react';
 import { formatBillingRub } from '@/lib/billingCurrency';
-import {
-	DASHBOARD_RANGE_OPTIONS,
-	loadAdminDashboard,
-	parseDashboardDays,
-} from '@/lib/adminDashboard';
-import type { PlanId } from '@/lib/tariffs';
+import { DASHBOARD_RANGE_OPTIONS, loadAdminDashboard, parseDashboardDays, type AdminDashboardData } from '@/lib/adminDashboard';
+import { freeBedrockReport, loadAttention, topSpenders } from '@/lib/adminOverview';
+import { tariffPlan } from '@/lib/tariffs';
 import DashboardCharts from './DashboardCharts';
 import OpenRouterStatusStrip, { OpenRouterStatusFallback } from './OpenRouterStatusStrip';
+import { ago, Badge, Chips, dayOf, num, PageTitle, Panel, PAYMENT_STATUS, Problem, REFUSALS, rubles, UserLink, when, type Tone } from './ui';
 
 export const dynamic = 'force-dynamic';
 
-const PLAN_LABELS: Record<PlanId, string> = {
-	entry: 'Entry',
-	main: 'Pro',
-	programmer: 'Programmer',
-};
+type Money = (micros: number, digits?: number) => string;
 
-function formatRubKopecks(kopecks: number): string {
-	return new Intl.NumberFormat('en-US', {
-		maximumFractionDigits: kopecks % 100 === 0 ? 0 : 2,
-	}).format(kopecks / 100) + ' ₽';
+function seconds(ms: number | null): string {
+	return ms === null ? '—' : `${(ms / 1000).toLocaleString('ru-RU', { maximumFractionDigits: 1 })} с`;
 }
 
-function formatCompactTokens(tokens: number): string {
-	if (tokens >= 1_000_000_000) { return `${(tokens / 1_000_000_000).toFixed(2)}B`; }
-	if (tokens >= 1_000_000) { return `${(tokens / 1_000_000).toFixed(1)}M`; }
-	if (tokens >= 1_000) { return `${(tokens / 1_000).toFixed(1)}k`; }
-	return String(Math.round(tokens));
+function percent(value: number | null): string {
+	return value === null ? '—' : `${value.toLocaleString('ru-RU')}%`;
 }
 
-function formatLatency(ms: number | null): string {
-	if (ms === null) { return 'n/a'; }
-	return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`;
-}
-
-function DeltaBadge({ value, invertColor = false }: { value: number | null; invertColor?: boolean }) {
+/** Growth against the previous window. `good` says whether more is better; without it the badge stays neutral. */
+function Delta({ value, good }: { value: number | null; good?: boolean }) {
 	if (value === null) { return null; }
-	const positive = value > 0;
-	const neutral = value === 0;
-	const tone = neutral
-		? 'bg-gray-100 text-gray-600'
-		: (positive !== invertColor)
-			? 'bg-emerald-50 text-emerald-700'
-			: 'bg-amber-50 text-amber-700';
+	const tone: Tone = value === 0 || good === undefined ? 'gray' : value > 0 === good ? 'green' : 'amber';
+	return <Badge tone={tone}>{value > 0 ? '+' : ''}{num(value)}%</Badge>;
+}
+
+function Kpi({ title, value, delta, href, children }: { title: string; value: string; delta?: ReactNode; href: string; children: ReactNode }) {
 	return (
-		<span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${tone}`}>
-			{positive ? `+${value}%` : `${value}%`}
-		</span>
+		<Link href={href} className="block rounded-xl border border-gray-200 bg-white p-5 transition hover:border-gray-400">
+			<div className="flex items-center justify-between gap-2 text-sm text-gray-600">{title}{delta}</div>
+			<p className="mt-1 text-3xl font-bold text-gray-900 tabular-nums">{value}</p>
+			<div className="mt-2 space-y-0.5 text-xs text-gray-500">{children}</div>
+		</Link>
 	);
 }
 
-export default async function AdminDashboard({
-	searchParams,
-}: {
-	searchParams: Promise<{ days?: string | string[] }>;
-}) {
-	const params = await searchParams;
-	const days = parseDashboardDays(params.days);
-	const data = await loadAdminDashboard(days);
-	const money = (micros: number, digits = 2) => formatBillingRub(micros, data.rubPerUsd, digits);
-	const currencySymbol = data.rubPerUsd ? '₽' : '$';
+function Row({ badge, tone, who, detail, at }: { badge: string; tone: Tone; who?: { userId: string; email: string }; detail?: ReactNode; at?: string }) {
+	return (
+		<li className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-sm">
+			<Badge tone={tone}>{badge}</Badge>
+			{who && <UserLink id={who.userId} email={who.email} />}
+			{detail && <span className="text-gray-600">{detail}</span>}
+			{at && <span className="ml-auto text-xs whitespace-nowrap text-gray-400">{at}</span>}
+		</li>
+	);
+}
 
-	const alertItems: Array<{ label: string; href?: string; severity: 'red' | 'amber' }> = [];
-	if (data.alerts.paymentsNeedingReview > 0) {
-		alertItems.push({
-			label: `${data.alerts.paymentsNeedingReview} paid invoice${data.alerts.paymentsNeedingReview > 1 ? 's' : ''} need manual review`,
-			href: '/admin/payments',
-			severity: 'red',
-		});
-	}
-	if (data.alerts.staleReservations > 0) {
-		alertItems.push({
-			label: `${data.alerts.staleReservations} stale pending reservation${data.alerts.staleReservations > 1 ? 's' : ''} (>10m)`,
-			href: '/admin/users',
-			severity: 'amber',
-		});
-	}
-	if (data.alerts.errorRate24h !== null && data.alerts.errorRate24h >= 5 && data.alerts.requests24h >= 10) {
-		alertItems.push({
-			label: `High 5xx rate in last 24h: ${data.alerts.errorRate24h.toFixed(1)}% (${data.alerts.requests24h} req)`,
-			href: '/admin/traffic',
-			severity: 'red',
-		});
-	}
-	if (data.alerts.unpricedPaid7d > 0) {
-		alertItems.push({
-			label: `${data.alerts.unpricedPaid7d} unpriced paid log${data.alerts.unpricedPaid7d > 1 ? 's' : ''} in 7d`,
-			href: '/admin/traffic',
-			severity: 'amber',
-		});
-	}
-	if (data.alerts.telegramErrors24h > 0) {
-		alertItems.push({
-			label: `${data.alerts.telegramErrors24h} Telegram delivery error${data.alerts.telegramErrors24h > 1 ? 's' : ''} in 24h`,
-			severity: 'amber',
-		});
-	}
+/** People and payments that wait for an admin, then what happened last. */
+async function People({ alerts, money, now }: { alerts: AdminDashboardData['alerts']; money: Money; now: Date }) {
+	const data = await loadAttention(now);
+	const rows: ReactNode[] = [
+		...data.review.map(row => <Row key={row.idAccount} badge="Платёж" tone="red" who={row} detail={<>{rubles(row.amountKopecks)} · <Link href="/admin/payments?show=review" className="underline">{(PAYMENT_STATUS[row.status]?.text ?? row.status).replace('Разобрать: ', '')}</Link></>} at={when(row.at)} />),
+		alerts.errorRate24h !== null && alerts.errorRate24h >= 5 && alerts.requests24h >= 10
+			&& <Row key="5xx" badge="Сбои" tone="red" detail={<Link href="/admin/traffic?show=errors" className="underline">{percent(alerts.errorRate24h)} запросов за сутки упали с ошибкой сервера</Link>} />,
+		...data.stopped.map(row => <Row key={`stop-${row.userId}`} badge={REFUSALS[row.reason]?.text ?? row.reason} tone={REFUSALS[row.reason]?.tone ?? 'amber'} who={row} detail={row.times > 1 ? `${row.times} отказов за сутки` : undefined} at={ago(row.last, now)} />),
+		...data.expired.filter(row => !data.stopped.some(item => item.userId === row.userId)).map(row => <Row key={`exp-${row.userId}`} badge="Срок истёк" tone="amber" who={row} detail={`на счёте осталось ${money(row.balanceMicros, 0)}`} at={dayOf(row.since)} />),
+		...data.expiring.map(row => <Row key={`plan-${row.userId}`} badge="Тариф кончается" tone="blue" who={row} detail={`«${tariffPlan(row.planId)?.title ?? row.planId}» до ${dayOf(row.until)}`} />),
+		...data.stale.map(row => <Row key={`stale-${row.userId}`} badge="Завис резерв" tone="amber" who={row} detail={`${row.count} шт., закройте в карточке`} />),
+		alerts.unpricedPaid7d > 0 && <Row key="unpriced" badge="Нет цены" tone="amber" detail={`${num(alerts.unpricedPaid7d)} платных запросов за неделю без стоимости`} />,
+		alerts.telegramErrors24h > 0 && <Row key="telegram" badge="Telegram" tone="amber" detail={`${num(alerts.telegramErrors24h)} сообщений не доставлено за сутки`} />,
+	].filter(Boolean);
+	return (
+		<div className="grid gap-4 xl:grid-cols-[3fr_2fr]">
+			<Panel title={rows.length ? `Требует внимания: ${rows.length}` : 'Требует внимания'} note="Кто остановился и какие платежи не прошли до конца">
+				{data.failed.length > 0 && <Problem>Не загрузилось: {data.failed.join(', ')}.</Problem>}
+				{rows.length ? <ul className="max-h-[31rem] divide-y divide-gray-100 overflow-y-auto">{rows}</ul> : data.failed.length === 0 && <p className="py-6 text-sm text-gray-500">Всё спокойно: никто не упёрся в лимиты, платежи разобраны.</p>}
+			</Panel>
+			<div className="grid content-start gap-4 sm:grid-cols-2 xl:grid-cols-1">
+				<Panel title="Последние оплаты" action={<Link href="/admin/payments" className="text-sm text-indigo-700 hover:underline">Все</Link>}>
+					{data.payments.length ? <ul className="divide-y divide-gray-100">{data.payments.map(row => (
+						<li key={row.idAccount} className="flex items-baseline gap-3 py-1.5 text-sm">
+							<UserLink id={row.userId} email={row.email} />
+							<span className={`ml-auto font-semibold whitespace-nowrap tabular-nums ${row.status === 'REFUNDED' ? 'text-amber-700' : ''}`}>{row.status === 'REFUNDED' ? 'возврат ' : ''}{rubles(row.amountKopecks)}</span>
+							<span className="text-xs whitespace-nowrap text-gray-400">{when(row.at)}</span>
+						</li>))}</ul> : <p className="text-sm text-gray-500">Оплат пока нет.</p>}
+				</Panel>
+				<Panel title="Новые пользователи" action={<Link href="/admin/users" className="text-sm text-indigo-700 hover:underline">Все</Link>}>
+					<ul className="divide-y divide-gray-100">{data.signups.map(row => (
+						<li key={row.userId} className="flex items-baseline gap-3 py-1.5 text-sm">
+							<UserLink id={row.userId} email={row.email} />
+							<span className={`ml-auto text-xs whitespace-nowrap ${row.requests ? 'text-gray-500' : 'text-amber-700'}`}>{row.requests ? `запросов: ${num(row.requests)}` : 'ничего не спросил'}</span>
+							<span className="text-xs whitespace-nowrap text-gray-400">{ago(row.createdAt, now)}</span>
+						</li>))}</ul>
+				</Panel>
+			</div>
+		</div>
+	);
+}
 
-	const cacheTone = data.reliability.cacheHitRate === null
-		? 'text-gray-700'
-		: data.reliability.cacheHitRate >= 80
-			? 'text-emerald-700'
-			: data.reliability.cacheHitRate >= 50
-				? 'text-amber-700'
-				: 'text-red-700';
+function Meter({ label, used, limit, text }: { label: string; used: number; limit: number; text: string }) {
+	const share = limit > 0 ? Math.min(100, Math.round(100 * used / limit)) : 0;
+	return (
+		<div>
+			<div className="flex justify-between gap-3 text-xs"><span className="text-gray-600">{label}</span><span className="tabular-nums text-gray-900">{text}</span></div>
+			<div className="mt-1 h-1.5 overflow-hidden rounded-full bg-gray-100"><div className={`h-full rounded-full ${share >= 80 ? 'bg-amber-500' : 'bg-indigo-500'}`} style={{ width: `${share}%` }} /></div>
+		</div>
+	);
+}
 
-	const maxUtilBucket = Math.max(1, ...data.plans.utilization.buckets.map(b => b.count));
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+	return <div className="flex justify-between gap-3 py-1 text-sm"><dt className="text-gray-500">{label}</dt><dd className="text-right font-medium tabular-nums">{children}</dd></div>;
+}
+
+export default async function AdminDashboard({ searchParams }: { searchParams: Promise<{ days?: string | string[] }> }) {
+	const days = parseDashboardDays((await searchParams).days);
+	const now = new Date();
+	const [data, spenders, gift] = await Promise.all([loadAdminDashboard(days, now), topSpenders(new Date(now.getTime() - days * 86_400_000)), freeBedrockReport(now)]);
+	const money: Money = (micros, digits = 0) => formatBillingRub(micros, data.rubPerUsd, digits).replaceAll(' ', '\u00a0');
+	const { revenue, economics, users, plans, reliability, bonuses } = data;
 
 	return (
-		<div className="space-y-5">
-			{/* Header & range selector */}
-			<div className="flex flex-wrap items-center justify-between gap-3">
-				<div>
-					<h2 className="text-2xl font-bold text-gray-900">Dashboard</h2>
-					<p className="text-xs text-gray-500 mt-0.5">
-						Last {days} days (UTC+5) · deltas vs previous {days} days
-						{data.rubPerUsd ? ` · FX ${data.rubPerUsd.toFixed(2)} ₽/$` : ''}
-					</p>
-				</div>
-				<div className="flex flex-wrap items-center gap-3">
-					<div className="inline-flex rounded-lg bg-white border border-gray-200 p-0.5 text-xs">
-						{DASHBOARD_RANGE_OPTIONS.map(option => (
-							<Link
-								key={option}
-								href={option === 30 ? '/admin' : `/admin?days=${option}`}
-								className={`px-3 py-1.5 rounded-md font-medium transition ${
-									days === option
-										? 'bg-slate-900 text-white'
-										: 'text-gray-600 hover:text-gray-900'
-								}`}
-							>
-								{option}d
-							</Link>
-						))}
-					</div>
-					<a
-						href="/api/admin/usage/export"
-						className="text-xs font-medium px-3 py-2 rounded-lg bg-white border border-gray-200 text-gray-700 hover:bg-gray-50 transition"
-					>
-						Export 30d CSV
-					</a>
-				</div>
+		<div className="space-y-4">
+			<PageTitle title="Дашборд" note={<>За {days} дней, сравнение с предыдущими {days}. Время UTC+5{data.rubPerUsd ? `, курс ${data.rubPerUsd.toLocaleString('ru-RU')} ₽ за $` : ', курс рубля недоступен'}</>}>
+				<Chips items={DASHBOARD_RANGE_OPTIONS.map(option => ({ label: `${option} дней`, href: option === 30 ? '/admin' : `/admin?days=${option}`, active: option === days }))} />
+				<a href="/api/admin/usage/export" className="rounded-full border border-gray-200 bg-white px-3 py-1.5 text-sm text-gray-700 hover:border-gray-400">Скачать CSV за 30 дней</a>
+			</PageTitle>
+
+			{data.dbError && <Problem>Часть запросов к базе не прошла, цифры ниже могут быть неполными.</Problem>}
+
+			<div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+				<Kpi title="Получили от клиентов" value={rubles(revenue.netKopecks)} delta={<Delta value={revenue.deltaPercent} good />} href="/admin/payments">
+					<p>Тарифы {rubles(revenue.planKopecks)}, пополнения {rubles(revenue.topupKopecks)}</p>
+					<p>Оплат: {num(revenue.paidCount)}{revenue.refundCount ? `, возвратов: ${num(revenue.refundCount)} на ${rubles(revenue.refundedKopecks)}` : ''}</p>
+				</Kpi>
+				<Kpi title="Себестоимость моделей" value={money(economics.providerMicros)} delta={<Delta value={economics.providerDeltaPercent} good={false} />} href="#costs">
+					<p>Деньгами {money(economics.openRouterProviderMicros + economics.otherProviderMicros)}, кредитами AWS {money(economics.bedrockProviderMicros)}</p>
+					<p>С клиентов списано {money(economics.chargedMicros)}{economics.effectiveMarkup !== null ? `, в ${economics.effectiveMarkup.toLocaleString('ru-RU')} раза больше` : ''}</p>
+				</Kpi>
+				<Kpi title="Активные пользователи" value={num(users.activeInRange)} href="/admin/users?sort=active">
+					<p>За сутки {num(users.dau)}, за неделю {num(users.wau)}, за месяц {num(users.mau)}</p>
+					<p>Новых {num(users.newInRange)} (раньше {num(users.prevNewInRange)}), всего {num(users.total)}</p>
+				</Kpi>
+				<Kpi title="Действующие тарифы" value={num(plans.activeTotal)} delta={plans.expiringIn7d > 0 ? <Badge tone="amber">кончается: {plans.expiringIn7d}</Badge> : undefined} href="/admin/users?show=plan">
+					<p>{plans.byPlan.map(plan => `${plan.title} ${plan.count}`).join(', ')}</p>
+					<p>На балансах {money(plans.totalTopupBalanceMicros)}, в тарифах {money(plans.activePeriodBalanceMicros)}</p>
+				</Kpi>
 			</div>
 
-			{data.dbError && (
-				<div className="bg-red-50 border-l-4 border-red-500 p-4 text-sm text-red-700 rounded-r-lg">
-					<p className="font-semibold">Database connection error</p>
-					<p className="mt-0.5">Some dashboard queries failed. Verify Postgres connectivity and schema migrations.</p>
-				</div>
-			)}
-
-			{/* Operational Alerts */}
-			{alertItems.length > 0 && (
-				<div className="flex flex-wrap gap-2">
-					{alertItems.map(alert => {
-						const cls = alert.severity === 'red'
-							? 'bg-red-50 border-red-200 text-red-800 hover:bg-red-100'
-							: 'bg-amber-50 border-amber-200 text-amber-900 hover:bg-amber-100';
-						const inner = (
-							<span className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-medium transition ${cls}`}>
-								<span className={`h-2 w-2 rounded-full ${alert.severity === 'red' ? 'bg-red-500' : 'bg-amber-500'}`} />
-								{alert.label}
-								{alert.href ? <span aria-hidden="true">→</span> : null}
-							</span>
-						);
-						return alert.href ? <Link key={alert.label} href={alert.href}>{inner}</Link> : <div key={alert.label}>{inner}</div>;
-					})}
-				</div>
-			)}
-
-			{/* Live OpenRouter Key & Free Model Strip (streamed via Suspense) */}
-			<Suspense fallback={<OpenRouterStatusFallback />}>
-				<OpenRouterStatusStrip />
+			<Suspense fallback={<Panel title="Требует внимания"><p className="py-6 text-sm text-gray-500">Загрузка…</p></Panel>}>
+				<People alerts={data.alerts} money={money} now={now} />
 			</Suspense>
 
-			{/* 4 Primary KPI Cards */}
-			<div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-				{/* Net Revenue */}
-				<div className="bg-white p-5 rounded-xl shadow-sm border border-gray-100">
-					<div className="flex items-center justify-between gap-2">
-						<h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Net Revenue ({days}d)</h3>
-						<DeltaBadge value={data.revenue.deltaPercent} />
-					</div>
-					<p className="mt-2 text-2xl font-bold text-emerald-600">
-						{formatRubKopecks(data.revenue.netKopecks)}
-					</p>
-					<p className="text-xs text-gray-500 mt-1.5">
-						Plans {formatRubKopecks(data.revenue.planKopecks)} · Top-ups {formatRubKopecks(data.revenue.topupKopecks)}
-					</p>
-					<p className="text-xs text-gray-400 mt-0.5">
-						{data.revenue.paidCount} paid
-						{data.revenue.refundCount > 0
-							? ` · ${data.revenue.refundCount} refunded (${formatRubKopecks(data.revenue.refundedKopecks)})`
-							: ' · no refunds'}
-					</p>
-				</div>
+			<Suspense fallback={<OpenRouterStatusFallback />}><OpenRouterStatusStrip /></Suspense>
 
-				{/* API Economics */}
-				<div className="bg-white p-5 rounded-xl shadow-sm border border-gray-100">
-					<div className="flex items-center justify-between gap-2">
-						<h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Provider Cost ({days}d)</h3>
-						<DeltaBadge value={data.economics.providerDeltaPercent} invertColor />
-					</div>
-					<p className="mt-2 text-2xl font-bold text-gray-900">
-						{money(data.economics.providerMicros, 0)}
-					</p>
-					<p className="text-xs text-gray-500 mt-1.5">
-						OpenRouter {money(data.economics.openRouterProviderMicros, 0)} · Bedrock {money(data.economics.bedrockProviderMicros, 0)}
-					</p>
-					<p className="text-xs text-gray-400 mt-0.5">
-						Charged {money(data.economics.chargedMicros, 0)}
-						{data.economics.effectiveMarkup !== null ? ` · ${data.economics.effectiveMarkup.toFixed(2)}× markup` : ''}
-						{data.economics.bonusMicros > 0 ? ` · bonus ${money(data.economics.bonusMicros, 0)}` : ''}
-					</p>
-				</div>
-
-				{/* Active Users & Growth */}
-				<div className="bg-white p-5 rounded-xl shadow-sm border border-gray-100">
-					<div className="flex items-center justify-between gap-2">
-						<h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Active Users ({days}d)</h3>
-						<DeltaBadge value={data.users.newDeltaPercent} />
-					</div>
-					<p className="mt-2 text-2xl font-bold text-indigo-600">
-						{data.users.activeInRange.toLocaleString('en-US')}
-					</p>
-					<p className="text-xs text-gray-500 mt-1.5">
-						DAU {data.users.dau} · WAU {data.users.wau} · MAU {data.users.mau}
-					</p>
-					<p className="text-xs text-gray-400 mt-0.5">
-						+{data.users.newInRange} new · Total {data.users.total.toLocaleString('en-US')} · Waitlist {data.users.waitlistTotal}
-					</p>
-				</div>
-
-				{/* Paid Plans & Balances */}
-				<div className="bg-white p-5 rounded-xl shadow-sm border border-gray-100">
-					<div className="flex items-center justify-between gap-2">
-						<h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Active Paid Plans</h3>
-						{data.plans.expiringIn7d > 0 && (
-							<span className="px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700">
-								{data.plans.expiringIn7d} exp 7d
-							</span>
-						)}
-					</div>
-					<p className="mt-2 text-2xl font-bold text-gray-900">
-						{data.plans.activeTotal.toLocaleString('en-US')}
-					</p>
-					<p className="text-xs text-gray-500 mt-1.5">
-						{data.plans.byPlan.map(plan => `${PLAN_LABELS[plan.id]}: ${plan.count}`).join(' · ')}
-					</p>
-					<p className="text-xs text-gray-400 mt-0.5">
-						Top-up liability {money(data.plans.totalTopupBalanceMicros, 0)} ({data.plans.topupHolders} accts) · Sliders {money(data.plans.activePeriodBalanceMicros, 0)}
-					</p>
-				</div>
+			<div id="costs" className="scroll-mt-4">
+				<DashboardCharts currencySymbol={data.rubPerUsd ? '₽' : '$'} finance={data.series.finance} activity={data.series.activity} reliability={data.series.reliability} topModels={data.series.topModels} />
 			</div>
 
-			{/* 3 Compact Operational & Tariff Blocks */}
-			<div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-				{/* Reliability & Cache */}
-				<section className="bg-white p-5 rounded-xl shadow-sm border border-gray-100 space-y-3">
-					<div className="flex items-center justify-between">
-						<h3 className="text-sm font-semibold text-gray-900">Reliability & Cache</h3>
-						<Link href="/admin/traffic" className="text-xs text-indigo-600 hover:text-indigo-800">Details →</Link>
+			<div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-4">
+				<Panel title="Кто тратит больше всех" note="Наша себестоимость за период">
+					{spenders.length ? <ol className="divide-y divide-gray-100">{spenders.map(row => (
+						<li key={row.userId} className="flex items-baseline justify-between gap-3 py-1.5 text-sm">
+							<UserLink id={row.userId} email={row.email} />
+							<span className="font-medium whitespace-nowrap tabular-nums">{money(row.providerMicros)}</span>
+						</li>))}</ol> : <p className="text-sm text-gray-500">Платных запросов не было.</p>}
+				</Panel>
+				<Panel title="Кредиты AWS" note="Бонусы и бесплатная модель">
+					<div className="space-y-3">
+						{gift ? <>
+							<Meter label="Бесплатная модель, всего" used={gift.total} limit={gift.limits.allTimeMicros} text={`$${(gift.total / 1e6).toFixed(2)} из $${gift.limits.allTimeMicros / 1e6}`} />
+							<Meter label="Бесплатная модель, сегодня" used={gift.today} limit={gift.limits.allDayMicros} text={`$${(gift.today / 1e6).toFixed(2)} из $${gift.limits.allDayMicros / 1e6}`} />
+							<Meter label="Занято мест" used={gift.users} limit={gift.limits.maxUsers} text={`${num(gift.users)} из ${num(gift.limits.maxUsers)}`} />
+						</> : <p className="text-sm text-gray-500">Бесплатная модель выключена.</p>}
+						<Meter label="Бонус Amazon по тарифам" used={bonuses.amazon.spentMicros} limit={bonuses.amazon.grantedMicros} text={`${money(bonuses.amazon.spentMicros)} из ${money(bonuses.amazon.grantedMicros)}`} />
+						<p className="text-xs text-gray-500">Остаток самих кредитов виден только в AWS: Billing → Credits.</p>
 					</div>
-					<div className="grid grid-cols-2 gap-3 text-xs">
-						<div className="rounded-lg bg-gray-50 px-3 py-2">
-							<p className="text-gray-500">Success rate (7d)</p>
-							<p className="text-lg font-bold text-gray-900 mt-0.5">
-								{data.reliability.successRate7d === null ? 'n/a' : `${data.reliability.successRate7d.toFixed(1)}%`}
-							</p>
-							<p className="text-gray-400">
-								{data.reliability.requests7d.toLocaleString('en-US')} req · {data.reliability.err5xx7d} 5xx
-							</p>
-						</div>
-						<div className="rounded-lg bg-gray-50 px-3 py-2">
-							<p className="text-gray-500">Prompt cache ({days}d)</p>
-							<p className={`text-lg font-bold mt-0.5 ${cacheTone}`}>
-								{data.reliability.cacheHitRate === null ? 'n/a' : `${data.reliability.cacheHitRate.toFixed(1)}%`}
-							</p>
-							<p className="text-gray-400">
-								{formatCompactTokens(data.reliability.promptTokens + data.reliability.completionTokens)} tokens
-							</p>
-						</div>
-					</div>
-					<div className="flex flex-wrap items-center justify-between text-xs text-gray-500 pt-1 border-t border-gray-100 gap-2">
-						<span>Latency 7d: p50 {formatLatency(data.reliability.p50Ms7d)} · p95 {formatLatency(data.reliability.p95Ms7d)}</span>
-						<span>Fallback: {data.reliability.routedFallback7d} · Images: {data.economics.imageCount}</span>
-					</div>
-				</section>
-
-				{/* Plan Period Utilization */}
-				<section className="bg-white p-5 rounded-xl shadow-sm border border-gray-100 space-y-3">
-					<div className="flex items-center justify-between">
-						<h3 className="text-sm font-semibold text-gray-900">Plan Period Utilization</h3>
-						<span className="text-xs text-gray-500">
-							{data.plans.utilization.activeSliders} active slider{data.plans.utilization.activeSliders === 1 ? '' : 's'}
-						</span>
-					</div>
-					{data.plans.utilization.activeSliders === 0 ? (
-						<p className="text-xs text-gray-400 py-4">No active 30-day tariff sliders yet.</p>
-					) : (
-						<>
-							<div className="space-y-1.5">
-								{data.plans.utilization.buckets.map((bucket, idx) => (
-									<div key={bucket.label} className="flex items-center gap-2 text-xs">
-										<span className="w-14 text-gray-500 font-mono shrink-0">{bucket.label}</span>
-										<div className="flex-1 h-2 rounded-full bg-gray-100 overflow-hidden">
-											<div
-												className={`h-full rounded-full ${idx === 3 ? 'bg-amber-500' : 'bg-indigo-500'}`}
-												style={{ width: `${Math.round((bucket.count / maxUtilBucket) * 100)}%` }}
-											/>
-										</div>
-										<span className="w-6 text-right font-mono text-gray-700">{bucket.count}</span>
-									</div>
-								))}
-							</div>
-							<div className="flex items-center justify-between text-xs text-gray-500 pt-1 border-t border-gray-100">
-								<span>Avg used: <strong className="text-gray-800">{data.plans.utilization.averageUsedPercent}%</strong></span>
-								<span>
-									Near cap (80%+):{' '}
-									<strong className={data.plans.utilization.nearLimitCount > 0 ? 'text-amber-700' : 'text-gray-800'}>
-										{data.plans.utilization.nearLimitCount}
-									</strong>
-								</span>
-							</div>
-						</>
-					)}
-				</section>
-
-				{/* Amazon Bonus & Free Steps */}
-				<section className="bg-white p-5 rounded-xl shadow-sm border border-gray-100 space-y-3">
-					<div className="flex items-center justify-between">
-						<h3 className="text-sm font-semibold text-gray-900">Amazon Bonus & Free Pool</h3>
-						<Link href="/admin/users" className="text-xs text-indigo-600 hover:text-indigo-800">Users →</Link>
-					</div>
-					<div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
-						<div>
-							<span className="text-gray-500">Granted:</span>{' '}
-							<strong className="text-gray-900">{money(data.bonuses.amazon.grantedMicros, 0)}</strong>
-						</div>
-						<div>
-							<span className="text-gray-500">Spent:</span>{' '}
-							<strong className="text-gray-900">{money(data.bonuses.amazon.spentMicros, 0)}</strong>
-						</div>
-						<div>
-							<span className="text-gray-500">Active left:</span>{' '}
-							<strong className="text-emerald-700">{money(data.bonuses.amazon.activeRemainingMicros, 0)}</strong>
-						</div>
-						<div>
-							<span className="text-gray-500">Burned:</span>{' '}
-							<strong className="text-gray-700">{money(data.bonuses.amazon.burnedMicros, 0)}</strong>
-						</div>
-					</div>
-					<p className="text-xs text-gray-500">
-						AWS credit cost: <strong className="text-gray-800">{money(data.bonuses.amazon.awsProviderMicros, 2)}</strong>
-						{' · '}
-						{data.bonuses.amazon.spendingAccounts} / {data.bonuses.amazon.accounts} accounts used
-					</p>
-					{data.bonuses.deepSeek && (
-						<p className="text-xs text-gray-400">
-							DeepSeek bonus: spent {money(data.bonuses.deepSeek.spentMicros, 0)} / {money(data.bonuses.deepSeek.grantedMicros, 0)} ({data.bonuses.deepSeek.spendingAccounts}/{data.bonuses.deepSeek.accounts})
-						</p>
-					)}
-					<div className="flex items-center justify-between text-xs text-gray-500 pt-1 border-t border-gray-100">
-						<span>
-							Free steps today: <strong className="text-gray-900">{data.bonuses.freeStepsToday.toLocaleString('en-US')}</strong>
-							{' '}(cap {data.bonuses.freeDailyLimit}/user)
-						</span>
-						<span className="text-gray-400">Total {data.bonuses.freeStepsTotal.toLocaleString('en-US')}</span>
-					</div>
-				</section>
+				</Panel>
+				<Panel title="Запас тарифов" note="Сколько потратили из суммы за 30 дней">
+					<div className="space-y-3">{plans.utilization.buckets.map(bucket => <Meter key={bucket.label} label={bucket.label} used={bucket.count} limit={plans.utilization.activeSliders} text={num(bucket.count)} />)}</div>
+					<p className="mt-3 text-xs text-gray-500">{plans.utilization.nearLimitCount > 0 ? `Скоро кончится у ${plans.utilization.nearLimitCount}: им можно предложить тариф выше.` : 'Близко к концу никого нет.'}</p>
+				</Panel>
+				<Panel title="Качество ответов" action={<Link href="/admin/traffic" className="text-sm text-indigo-700 hover:underline">Подробно</Link>}>
+					<dl className="divide-y divide-gray-100">
+						<Fact label="Успешных за неделю">{percent(reliability.successRate7d)}</Fact>
+						<Fact label="Ответила замена">{num(reliability.routedFallback7d)}</Fact>
+						<Fact label="Обычно ждут">{seconds(reliability.p50Ms7d)}</Fact>
+						<Fact label="Самые долгие 5%">от {seconds(reliability.p95Ms7d)}</Fact>
+						<Fact label="Вход из кэша">{percent(reliability.cacheHitRate)}</Fact>
+						<Fact label="Картинок">{num(economics.imageCount)}</Fact>
+						<Fact label="Бесплатных шагов сегодня">{num(bonuses.freeStepsToday)}</Fact>
+					</dl>
+				</Panel>
 			</div>
-
-			{/* 4 Interactive Charts (2x2 grid) */}
-			<DashboardCharts
-				days={days}
-				currencySymbol={currencySymbol}
-				finance={data.series.finance}
-				activity={data.series.activity}
-				reliability={data.series.reliability}
-				topModels={data.series.topModels}
-			/>
 		</div>
 	);
 }

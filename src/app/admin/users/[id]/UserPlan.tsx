@@ -50,7 +50,7 @@ export default function UserPlan({ userId, currentPlanId, limitsEnabled }: Props
 	}
 
 	return (
-		<form onSubmit={submit} className="bg-white border border-gray-100 rounded-xl p-5 space-y-4">
+		<form onSubmit={submit} className="space-y-4">
 			<div>
 				<h3 className="font-semibold text-gray-800">Тариф сотруднику</h3>
 				<p className="text-sm text-gray-500">
