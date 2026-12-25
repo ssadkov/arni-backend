@@ -28,11 +28,6 @@
         "id": "mac-arm64",
         "label": { "ru": "macOS · Apple Silicon", "kk": "macOS · Apple Silicon", "en": "macOS · Apple Silicon" },
         "url": "https://github.com/ssadkov/arni-code/releases/latest/download/ArniCode-darwin-arm64.dmg"
-      },
-      {
-        "id": "mac-x64",
-        "label": { "ru": "macOS · Intel", "kk": "macOS · Intel", "en": "macOS · Intel" },
-        "url": "https://github.com/ssadkov/arni-code/releases/latest/download/ArniCode-darwin-x64.dmg"
       }
     ]
   }

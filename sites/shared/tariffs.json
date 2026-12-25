@@ -14,32 +14,10 @@
         "kk": "Тегін",
         "en": "Free"
       },
-      "blurb": {
-        "ru": "Начните без оплаты",
-        "kk": "Төлемсіз бастаңыз",
-        "en": "Start without paying"
-      },
-      "features": {
-        "ru": [
-          "Чат в браузере, Arni и Arni Code",
-          "Бесплатные модели с дневным лимитом",
-          "Регистрация через Яндекс, VK или Google"
-        ],
-        "kk": [
-          "Браузердегі чат, Arni және Arni Code",
-          "Күндік шектеуі бар тегін модельдер",
-          "Яндекс, VK немесе Google арқылы тіркелу"
-        ],
-        "en": [
-          "Browser chat, Arni, and Arni Code",
-          "Free models with a daily limit",
-          "Sign in with Yandex, VK, or Google"
-        ]
-      },
-      "cta": {
-        "ru": "Зарегистрироваться",
-        "kk": "Тіркелу",
-        "en": "Sign up"
+      "note": {
+        "ru": "Чтобы попробовать на своей задаче.",
+        "kk": "Өз тапсырмаңызда байқап көру үшін.",
+        "en": "To try it on a task of your own."
       }
     },
     {
@@ -53,36 +31,18 @@
         "kk": "Старт",
         "en": "Start"
       },
-      "blurb": {
-        "ru": "Для личной работы каждый день",
-        "kk": "Күнделікті жеке жұмыс үшін",
-        "en": "For everyday personal work"
+      "note": {
+        "ru": "Быстрые модели для повседневной работы.",
+        "kk": "Күнделікті жұмысқа арналған жылдам модельдер.",
+        "en": "Fast models for everyday work."
       },
-      "features": {
-        "ru": [
-          "DeepSeek V4.1 Flash, GPT-6 Luna и Claude Haiku 5.5",
-          "Каждые 30 дней 990 ₽ на запросы к моделям тарифа",
-          "Бонус Amazon 495 ₽ на модели AWS Bedrock и картинки",
-          "Оплата в кабинете после регистрации"
-        ],
-        "kk": [
-          "DeepSeek V4.1 Flash, GPT-6 Luna және Claude Haiku 5.5",
-          "Әр 30 күн сайын тариф модельдеріне 990 ₽",
-          "AWS Bedrock модельдері мен суреттерге Amazon бонусы 495 ₽",
-          "Тіркелгеннен кейін кабинетте төлеу"
-        ],
-        "en": [
-          "DeepSeek V4.1 Flash, GPT-6 Luna and Claude Haiku 5.5",
-          "990 ₽ for model requests every 30 days",
-          "495 ₽ Amazon bonus for AWS Bedrock models and images",
-          "Pay in the account after sign-up"
-        ]
-      },
-      "cta": {
-        "ru": "Купить в кабинете",
-        "kk": "Кабинетте сатып алу",
-        "en": "Buy in the account"
-      }
+      "creditRub": 990,
+      "bonusRub": 495,
+      "models": [
+        "DeepSeek V4.1 Flash",
+        "GPT-6 Luna",
+        "Claude Haiku 5.5"
+      ]
     },
     {
       "id": "arni-pro",
@@ -95,36 +55,18 @@
         "kk": "Профи",
         "en": "Pro"
       },
-      "blurb": {
-        "ru": "Больше запаса на активную работу",
-        "kk": "Белсенді жұмыс үшін үлкенірек қор",
-        "en": "More capacity for active work"
+      "note": {
+        "ru": "Сильные модели для сложных задач и картинки в высоком качестве.",
+        "kk": "Күрделі тапсырмаларға арналған қуатты модельдер және сапасы жоғары суреттер.",
+        "en": "Stronger models for harder tasks, and high-quality images."
       },
-      "features": {
-        "ru": [
-          "Всё из «Старта», плюс Claude Sonnet 5.5, GPT-6.2 Sol и Kimi K2.5",
-          "Каждые 30 дней 2 990 ₽ на запросы к моделям тарифа",
-          "Картинки в высоком и максимальном качестве",
-          "Бонус Amazon 1 495 ₽ на модели AWS Bedrock и картинки"
-        ],
-        "kk": [
-          "«Старттағы» барлығы, қосымша Claude Sonnet 5.5, GPT-6.2 Sol және Kimi K2.5",
-          "Әр 30 күн сайын тариф модельдеріне 2 990 ₽",
-          "Жоғары және ең жоғары сападағы суреттер",
-          "AWS Bedrock модельдері мен суреттерге Amazon бонусы 1 495 ₽"
-        ],
-        "en": [
-          "Everything in Start, plus Claude Sonnet 5.5, GPT-6.2 Sol and Kimi K2.5",
-          "2,990 ₽ for model requests every 30 days",
-          "High and maximum quality images",
-          "1,495 ₽ Amazon bonus for AWS Bedrock models and images"
-        ]
-      },
-      "cta": {
-        "ru": "Купить в кабинете",
-        "kk": "Кабинетте сатып алу",
-        "en": "Buy in the account"
-      }
+      "creditRub": 2990,
+      "bonusRub": 1495,
+      "models": [
+        "Claude Sonnet 5.5",
+        "GPT-6.2 Sol",
+        "Kimi K2.5"
+      ]
     },
     {
       "id": "corporate",
@@ -136,33 +78,6 @@
         "ru": "Корпоративный",
         "kk": "Корпоративтік",
         "en": "Corporate"
-      },
-      "blurb": {
-        "ru": "Для команды в одной компании",
-        "kk": "Бір компаниядағы команда үшін",
-        "en": "For a team in one company"
-      },
-      "features": {
-        "ru": [
-          "От 2 990 ₽ за 1 место в месяц",
-          "Минимум 3 места в компании",
-          "Подключение после регистрации — напишите в поддержку"
-        ],
-        "kk": [
-          "Айына 1 орынға 2 990 ₽-ден бастап",
-          "Компанияда кемінде 3 орын",
-          "Тіркелуден кейін қосу — қолдауға жазыңыз"
-        ],
-        "en": [
-          "From 2,990 ₽ per seat per month",
-          "Minimum 3 seats per company",
-          "After sign-up, write to support to connect the team"
-        ]
-      },
-      "cta": {
-        "ru": "Зарегистрироваться",
-        "kk": "Тіркелу",
-        "en": "Sign up"
       }
     }
   ]

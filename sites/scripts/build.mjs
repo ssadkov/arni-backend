@@ -1,6 +1,7 @@
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { renderHome } from './home.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const shared = join(root, 'shared');
@@ -10,6 +11,7 @@ const downloads = JSON.parse(readFileSync(join(shared, 'downloads.json'), 'utf8'
 const tariffs = JSON.parse(readFileSync(join(shared, 'tariffs.json'), 'utf8'));
 const sites = JSON.parse(readFileSync(join(shared, 'sites.json'), 'utf8'));
 const copyAll = JSON.parse(readFileSync(join(shared, 'copy.json'), 'utf8'));
+const homeAll = JSON.parse(readFileSync(join(shared, 'home.json'), 'utf8'));
 
 const LANG_LABEL = { ru: 'RU', kk: 'ҚАЗ', en: 'EN' };
 const LANG_NAME = { ru: 'Русский', kk: 'Қазақша', en: 'English' };
@@ -18,24 +20,6 @@ function pick(map, locale) {
 	if (!map) return '';
 	if (typeof map === 'string') return map;
 	return map[locale] ?? map.ru ?? Object.values(map)[0] ?? '';
-}
-
-function moneyRub(value, locale) {
-	if (value === 0) return pick({ ru: 'Бесплатно', kk: 'Тегін', en: 'Free' }, locale);
-	return new Intl.NumberFormat(locale === 'en' ? 'en-US' : 'ru-RU', {
-		style: 'currency',
-		currency: 'RUB',
-		maximumFractionDigits: 0,
-	}).format(value);
-}
-
-function moneyKzt(valueRub, rate, locale) {
-	const amount = Math.round(valueRub * rate / 100) * 100;
-	return new Intl.NumberFormat(locale === 'en' ? 'en-US' : 'ru-RU', {
-		style: 'currency',
-		currency: 'KZT',
-		maximumFractionDigits: 0,
-	}).format(amount);
 }
 
 function assetPrefix(site, locale, page) {
@@ -103,196 +87,26 @@ function metrika(site) {
 <!-- /Yandex.Metrika counter -->`;
 }
 
-function downloadButtons(product, locale, t) {
-	const buttons = product.files.map(file => {
-		return `<a class="download-link" href="${file.url}">${pick(file.label, locale)} <span aria-hidden="true">↓</span></a>`;
-	}).join('\n            ');
-	return `${buttons}
-            <a class="text-link release-link" href="${product.releasesUrl}">${t.releases} <span aria-hidden="true">↗</span></a>`;
-}
-
-function planPriceBlock(site, plan, locale, t) {
-	if (plan.kind === 'free' || plan.priceRub === 0) {
-		return `<p class="pricing-price">${t.pricingFree}</p>`;
-	}
-	if (plan.kind === 'seats') {
-		const monthly = moneyRub(plan.pricePerSeatMonthlyRub, locale);
-		const kzt = site.showKzt
-			? `<small>${t.pricingApprox} ${moneyKzt(plan.pricePerSeatMonthlyRub, tariffs.rubToKzt, locale)} ${t.pricingPerSeatMonth}</small>`
-			: `<small>${t.pricingPerSeatMonth}</small>`;
-		return `<p class="pricing-price">${t.pricingFrom} ${monthly}${kzt}</p>`;
-	}
-	const monthly = moneyRub(plan.priceMonthlyRub, locale);
-	const yearly = moneyRub(plan.priceYearlyRub, locale);
-	const kztMonthly = site.showKzt
-		? `${t.pricingApprox} ${moneyKzt(plan.priceMonthlyRub, tariffs.rubToKzt, locale)} · `
-		: '';
-	const kztYearly = site.showKzt
-		? ` · ${t.pricingApprox} ${moneyKzt(plan.priceYearlyRub, tariffs.rubToKzt, locale)}`
-		: '';
-	return `<p class="pricing-price">${monthly}<small>${kztMonthly}${t.pricingPerMonth}</small><small class="pricing-year">${yearly} ${t.pricingPerYear}${kztYearly}</small></p>`;
-}
-
-function pricingCards(site, locale, t) {
-	return tariffs.plans.map(plan => {
-		const featured = plan.featured ? ' featured' : '';
-		const features = (plan.features[locale] || plan.features.ru).map(item => `<li>${item}</li>`).join('');
-		const buttonClass = plan.featured ? 'button button-primary' : 'button button-quiet';
-		const ctaHref = plan.kind === 'subscription' ? `${site.chatUrl.replace(/\/?$/, '/')}#plan` : site.chatUrl;
-		return `<article class="pricing-card${featured}">
-          <div>
-            <h3>${pick(plan.name, locale)}</h3>
-            <p class="pricing-blurb">${pick(plan.blurb, locale)}</p>
-          </div>
-          ${planPriceBlock(site, plan, locale, t)}
-          <ul class="pricing-features">${features}</ul>
-          <a class="${buttonClass}" href="${ctaHref}">${pick(plan.cta, locale)} <span aria-hidden="true">↗</span></a>
-        </article>`;
-	}).join('\n        ');
-}
-
-function renderHome(site, locale) {
-	const t = copyAll[locale];
-	const assets = assetPrefix(site, locale, 'home');
-	const teamHref = relativeTo(site, locale, 'home', locale, 'team');
-	const contactsHref = relativeTo(site, locale, 'home', locale, 'contacts');
-	const home = relativeTo(site, locale, 'home', locale, 'home');
-	return `<!doctype html>
-<html lang="${locale}">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>${t.title}</title>
-  <meta name="description" content="${t.description}">
-  <link rel="canonical" href="${absPath(site, locale, 'home')}">
-${hreflangLinks(site, locale, 'home')}
-  <link rel="icon" href="${assets}arni-star.svg" type="image/svg+xml">
-  <link rel="alternate icon" href="${assets}arni-mark.png" type="image/png">
-  <link rel="stylesheet" href="${assets}site.css">
-  ${metrika(site)}
-</head>
-<body>
-  <a class="skip-link" href="#main">${t.skip}</a>
-  <div class="masthead">
-    <header class="shell topbar">
-      <a class="brand" href="${home}"><img src="${assets}arni-star.svg" alt="" width="34" height="34"><span>Arni</span></a>
-      <nav class="section-nav" aria-label="${locale === 'en' ? 'Main navigation' : locale === 'kk' ? 'Негізгі навигация' : 'Основная навигация'}">
-        <a href="#products">${t.navProducts}</a>
-        <a href="#pricing">${t.navPricing}</a>
-        <a href="#download">${t.navDownload}</a>
-        <a href="#team">${t.navTeam}</a>
-      </nav>
-      <div class="topbar-actions">
-        ${languageNav(site, locale, 'home', t)}
-        <a class="sign-in" href="${site.chatUrl}">${t.signIn} <span aria-hidden="true">↗</span></a>
-      </div>
-    </header>
-  </div>
-  <main id="main">
-  <div class="masthead">
-    <div class="shell hero">
-      <div class="hero-copy">
-        <h1>${t.heroTitleBefore}<em>${t.heroTitleEm}</em></h1>
-        <p>${t.heroLead}</p>
-        <div class="hero-actions">
-          <a class="button button-primary" href="${site.chatUrl}">${t.openChat} <span aria-hidden="true">↗</span></a>
-          <a class="button button-quiet" href="#download">${t.downloadApps} <span aria-hidden="true">↓</span></a>
-        </div>
-      </div>
-      <figure class="product-figure">
-        <div class="app-window">
-          <div class="app-title"><img src="${assets}arni-star.svg" alt="" width="20" height="20"> Arni Code</div>
-          <img class="app-shot" src="${assets}arni-code-start.png" width="850" height="430" alt="${t.shotAlt}">
-        </div>
-        <figcaption>${t.shotCaption}</figcaption>
-      </figure>
-    </div>
-  </div>
-  <section class="section shell" id="products">
-    <h2>${t.productsTitle}</h2>
-    <div class="products">
-        <article class="product">
-          <p class="eyebrow">${t.chatEyebrow}</p>
-          <h3>${t.chatName}</h3>
-          <p>${t.chatText}</p>
-          <a class="text-link" href="${site.chatUrl}">${t.openChat} <span aria-hidden="true">↗</span></a>
-        </article>
-        <article class="product">
-          <p class="eyebrow">${t.arniEyebrow}</p>
-          <h3>${t.arniName}</h3>
-          <p>${t.arniText}</p>
-          <a class="text-link" href="#arni-download">${t.arniDownload} <span aria-hidden="true">↓</span></a>
-        </article>
-        <article class="product">
-          <p class="eyebrow">${t.codeEyebrow}</p>
-          <h3>${t.codeName}</h3>
-          <p>${t.codeText}</p>
-          <a class="text-link" href="#code-download">${t.codeDownload} <span aria-hidden="true">↓</span></a>
-        </article>
-    </div>
-    <div class="model-access">
-      <h3>${t.modelsTitle}</h3>
-      <p>${site.showKzt ? t.modelsPayRubKzt : t.modelsPayRub}</p>
-    </div>
-  </section>
-  <section class="section shell pricing-section" id="pricing">
-    <h2>${t.pricingTitle}</h2>
-    <p class="section-intro">${t.pricingIntro}</p>
-    <div class="pricing-grid">
-        ${pricingCards(site, locale, t)}
-    </div>
-  </section>
-  <section class="section download-section" id="download">
-    <div class="shell">
-      <h2>${t.downloadTitle}</h2>
-      <p class="section-intro">${t.downloadIntro}</p>
-      <div class="download-list">
-        <article class="download-row" id="arni-download">
-          <div><h3>${downloads.arni.name}</h3><p>${t.arniBlurb}</p></div>
-          <div class="download-actions">
-            ${downloadButtons(downloads.arni, locale, t)}
-          </div>
-        </article>
-        <article class="download-row" id="code-download">
-          <div><h3>${downloads.arniCode.name}</h3><p>${t.codeBlurb}</p></div>
-          <div class="download-actions">
-            ${downloadButtons(downloads.arniCode, locale, t)}
-          </div>
-        </article>
-      </div>
-    </div>
-  </section>
-  <section class="section shell team-section" id="team">
-    <div>
-      <h2>${t.teamTitle}</h2>
-      <div class="team-preview">
-        <div class="team-preview-person">
-          <img class="portrait" src="${assets}sergei-sadkov.jpg" width="56" height="56" alt="" loading="lazy">
-          <div><h3>${t.teamSergei}</h3><p>${t.teamSergeiText}</p></div>
-        </div>
-        <div class="team-preview-person">
-          <img class="portrait" src="${assets}konstantin-sheremetev.png" width="56" height="56" alt="" loading="lazy">
-          <div><h3>${t.teamKostya}</h3><p>${t.teamKostyaText}</p></div>
-        </div>
-      </div>
-      <a class="text-link" href="${teamHref}">${t.teamMore} <span aria-hidden="true">↗</span></a>
-    </div>
-    <div class="team-contact">
-      <h3>${t.supportTitle}</h3>
-      <a class="text-link" href="mailto:${site.support.email}">${site.support.email} <span aria-hidden="true">↗</span></a>
-      ${site.support.phone ? `<a class="text-link" href="${site.support.phoneHref}">${site.support.phone}</a>` : ''}
-    </div>
-  </section>
-  </main>
-  <footer class="site-footer">
-    <div class="shell footer-inner">
-      <p>${pick(site.legal.shortName, locale)} · ${pick(site.legal.country, locale)}<br><span>${pick(site.legal.idLabel, locale)} ${site.legal.idValue}</span></p>
-      <a class="text-link" href="${contactsHref}">${t.contactsLink} <span aria-hidden="true">↗</span></a>
-    </div>
-  </footer>
-</body>
-</html>
-`;
+function homePage(site, locale) {
+	return renderHome({
+		site,
+		locale,
+		t: homeAll[locale],
+		shared: copyAll[locale],
+		tariffs,
+		downloads,
+		pick,
+		page: {
+			assets: assetPrefix(site, locale, 'home'),
+			home: relativeTo(site, locale, 'home', locale, 'home'),
+			team: relativeTo(site, locale, 'home', locale, 'team'),
+			contacts: relativeTo(site, locale, 'home', locale, 'contacts'),
+			canonical: absPath(site, locale, 'home'),
+			hreflang: hreflangLinks(site, locale, 'home'),
+			languages: languageNav(site, locale, 'home', copyAll[locale]),
+			metrika: metrika(site),
+		},
+	});
 }
 
 function renderContacts(site, locale) {
@@ -490,7 +304,7 @@ function buildSite(site) {
 		const teamFile = isDefault
 			? join(out, site.id === 'kz' ? 'o-kompanii-arnion' : 'team', 'index.html')
 			: join(out, locale, 'team', 'index.html');
-		writePage(homeFile, renderHome(site, locale));
+		writePage(homeFile, homePage(site, locale));
 		writePage(contactsFile, renderContacts(site, locale));
 		writePage(teamFile, renderTeam(site, locale));
 	}

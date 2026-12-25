@@ -1,0 +1,176 @@
+{
+  "ru": {
+    "title": "Arni: ИИ-помощник для работы с файлами",
+    "description": "Arni читает PDF, сводит таблицы, собирает отчёты и делает сайты прямо в папке на вашем компьютере. На русском, с оплатой в рублях.",
+    "navLabel": "Основная навигация", "navTasks": "Задачи", "navPricing": "Тарифы", "navDownload": "Скачать", "navFaq": "Вопросы", "signIn": "Войти",
+    "heroTitle": "Поручите работу с файлами Arni",
+    "heroLead": "Прочитает PDF, соберёт отчёт, сделает сайт. На вашем компьютере, на русском, с оплатой в рублях.",
+    "taskLabel": "Что нужно сделать?", "taskPlaceholder": "Например: собери расходы за три месяца в одну таблицу", "empty": "Напишите задачу или выберите пример",
+    "tryFree": "Попробовать бесплатно", "signInNote": "Вход через Яндекс или Google. Карта не нужна.",
+    "examplesLabel": "Примеры задач", "exampleNote": "Показан пример: файлы и цифры в окне придуманы.",
+    "scenes": [
+      { "name": "Сравнить договоры", "task": "Сравни два договора аренды и выпиши, что изменилось", "folder": "Договоры", "files": ["аренда-2025.pdf", "аренда-2026.pdf"], "done": ["Прочитал аренда-2025.pdf, 14 страниц", "Прочитал аренда-2026.pdf, 16 страниц", "Нашёл 3 отличия"], "output": "Отличия.md", "rows": [["Плата в месяц", "80 000 → 92 000 ₽"], ["Предупредить о выезде", "30 → 60 дней"], ["Залог", "1 → 2 месяца"]] },
+      { "name": "Свести расходы", "task": "Собери расходы за три месяца в одну таблицу", "folder": "Расходы", "files": ["январь.csv", "февраль.csv", "март.csv"], "done": ["Прочитал 3 таблицы", "Объединил одинаковые статьи", "Посчитал итог"], "output": "Сводка.csv", "rows": [["Аренда", "240 000 ₽"], ["Реклама", "96 500 ₽"], ["Доставка", "41 200 ₽"], ["Итого", "377 700 ₽"]] },
+      { "name": "Сделать сайт", "task": "Сделай страницу кофейни: меню, адрес и часы работы", "folder": "Кофейня", "files": ["меню.txt", "адрес.txt"], "done": ["Прочитал меню и адрес", "Собрал страницу", "Сохранил index.html в папку"], "output": "index.html", "page": { "title": "Кофейня «Утро»", "text": "Садовая, 12. Каждый день с 8 до 21", "menu": ["Капучино 270 ₽", "Сырники 390 ₽"] } }
+    ],
+    "tasksTitle": "Начните с готовой задачи", "tasksLead": "Нажмите на задачу, и её текст появится в поле. Его можно поправить под себя.", "select": "Выбрать",
+    "jobs": [
+      { "name": "Разобрать длинный PDF", "text": "Краткое содержание со ссылками на страницы", "task": "Прочитай PDF в этой папке и сделай краткое содержание с номерами страниц" },
+      { "name": "Свести таблицы CSV", "text": "Одна таблица и итоги вместо десяти файлов", "task": "Собери все таблицы CSV из папки в одну и посчитай итоги" },
+      { "name": "Собрать отчёт по заметкам", "text": "Выводы, задачи и сроки в одном файле", "task": "Прочитай заметки в папке и собери отчёт: выводы, задачи, сроки" },
+      { "name": "Следить за страницей", "text": "Что изменилось на сайте с прошлого раза", "task": "Открой страницу по адресу [вставьте адрес], сравни с прошлой копией в папке и опиши изменения" },
+      { "name": "Сделать сайт-визитку", "text": "Готовая страница, которую можно открыть в браузере", "task": "Сделай сайт-визитку по описанию из файла в этой папке" },
+      { "name": "Подготовить письма клиентам", "text": "Отдельный текст для каждого по списку", "task": "Возьми список клиентов из таблицы и подготовь каждому письмо отдельным файлом" }
+    ],
+    "scheduleTitle": "Повторяющуюся работу Arni делает по расписанию", "scheduleLead": "Один раз опишите задачу, выберите папку и время. Так может выглядеть неделя небольшого магазина.",
+    "days": ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"], "daily": "9:00 Продажи за вчера", "weekly": "10:00 Отчёт за неделю", "prices": "12:00 Цены конкурентов",
+    "facts": [
+      { "title": "Каждый час, день или неделю", "text": "Или по кнопке, когда нужно прямо сейчас." },
+      { "title": "Результат в папке или Telegram", "text": "Готовый файл или короткая сводка в сообщении." },
+      { "title": "Компьютер должен быть включён", "text": "Arni ждёт в трее. Если время пропущено, задача запустится позже один раз." }
+    ],
+    "confirmLabel": "Пример запроса на изменение файла", "confirmTitle": "Arni хочет изменить файл «Прайс.csv»", "confirmBefore": "Капучино; 250", "confirmAfter": "Капучино; 270", "allow": "Разрешить", "decline": "Отклонить",
+    "controlTitle": "Последнее слово за вами",
+    "rules": [
+      { "title": "Вы выбираете папку", "text": "Arni работает с проектом, который вы открыли." },
+      { "title": "Сначала вопрос, потом правка", "text": "Приложение Arni показывает изменения и ждёт вашего согласия. Команды тоже запускает после него." },
+      { "title": "Файлы остаются у вас", "text": "Чтобы ответить, Arni отправляет модели ИИ нужный для задачи текст. Не поручайте то, что нельзя передавать наружу." }
+    ],
+    "pricingTitle": "Сколько платите, столько и получаете", "pricingLead": "Баланс в рублях, без условных баллов. Каждый запрос списывает свою стоимость.",
+    "periodLabel": "Период оплаты", "month": "Месяц", "year": "Год", "perMonth": "в месяц", "perYear": "в год",
+    "freeModels": "Бесплатные модели", "freeLimit": "лимит на день", "freeApps": "Чат, Arni и ArniCode", "freeAll": "все", "startFree": "Начать бесплатно",
+    "credit": "На запросы каждые 30 дней", "bonus": "Бонус на модели Amazon и картинки", "choose": "Выбрать «{name}»",
+    "limits": "Чтобы суммы хватило на весь месяц, за 5 часов можно потратить до 15%, за неделю до 40%. Остаток виден в приложении и в кабинете.",
+    "company": "<b>Для компании:</b> от {price} за место в месяц, от трёх мест. Напишите на {mail}.", "kztNote": "Цены в тенге примерные, оплата в рублях.",
+    "appsTitle": "Один аккаунт, три способа работать", "arniText": "Документы, таблицы, расписание. Лёгкое приложение, которое работает даже на Windows 7.", "downloadWindows": "Скачать для Windows", "bit32": "32-битная",
+    "codeText": "Сайты и программы. Редактор кода с агентом для Windows и Mac.", "macArm": "Mac M1 и новее", "chatName": "Чат", "chatText": "Вопросы, тексты и картинки в браузере. Ничего не нужно устанавливать.", "openChat": "Открыть чат",
+    "faqTitle": "Частые вопросы",
+    "faq": [
+      { "q": "Нужно ли уметь программировать?", "a": "Нет. Опишите задачу обычными словами. Если чего-то не хватает, Arni спросит." },
+      { "q": "Что можно делать бесплатно?", "a": "Пользоваться чатом, Arni и ArniCode с бесплатными моделями. У них есть дневной лимит. Карта для начала не нужна." },
+      { "q": "Какие файлы понимает Arni?", "a": "Текст, таблицы CSV, код и PDF с текстом. Отсканированный PDF без текстового слоя агент пока не прочитает." },
+      { "q": "Чем Arni отличается от обычного чата с ИИ?", "a": "Чат отвечает текстом. Arni открывает файлы в папке, вносит правки и сохраняет готовый результат туда же." },
+      { "q": "Подойдёт ли старый компьютер?", "a": "Да, если на нём Windows 7 SP1 или новее и установлен .NET Framework 4.8. Есть 32-битная версия." },
+      { "q": "Какие модели входят в тарифы?", "a": "В «Старте» есть {start}. «Профи» добавляет {pro}." }
+    ],
+    "question": "Есть вопрос? Напишите нам:", "endTitle": "Какую задачу отдадите первой?", "endButton": "Написать задачу",
+    "copied": "Задача скопирована", "copyManually": "Скопируйте задачу", "nextApp": "Установите приложение, войдите и вставьте задачу. Работать с папкой можно только в приложении.", "nextBrowser": "Войдите в чат и вставьте задачу. Для работы с папками понадобится приложение на компьютере.",
+    "windowsNote": "Подходит 64-битная Windows 7 SP1 и новее.", "getArni": "Скачать Arni для Windows", "getMacArm": "Скачать ArniCode для Mac M1 и новее", "back": "Вернуться к задаче"
+  },
+  "kk": {
+    "title": "Arni: файлдармен жұмыс істейтін ЖИ көмекшісі",
+    "description": "Arni PDF оқиды, кестелерді біріктіреді, есеп жинайды және компьютеріңіздегі қалтада сайт жасайды. Интерфейсі қазақ тілінде.",
+    "navLabel": "Негізгі навигация", "navTasks": "Тапсырмалар", "navPricing": "Тарифтер", "navDownload": "Жүктеп алу", "navFaq": "Сұрақтар", "signIn": "Кіру",
+    "heroTitle": "Файлдармен жұмысты <span class=\"nb\">Arni-ге</span> тапсырыңыз",
+    "heroLead": "PDF оқиды, есеп жинайды, сайт жасайды. Өз компьютеріңізде, қазақша интерфейспен.",
+    "taskLabel": "Не істеу керек?", "taskPlaceholder": "Мысалы: үш айдың шығындарын бір кестеге жина", "empty": "Тапсырманы жазыңыз немесе мысал таңдаңыз",
+    "tryFree": "Тегін байқап көру", "signInNote": "Яндекс немесе Google арқылы кіру. Карта қажет емес.",
+    "examplesLabel": "Тапсырма мысалдары", "exampleNote": "Бұл мысал: терезедегі файлдар мен сандар ойдан алынған.",
+    "scenes": [
+      { "name": "Шарттарды салыстыру", "task": "Жалға алу туралы екі шартты салыстырып, не өзгергенін жаз", "folder": "Шарттар", "files": ["жалдау-2025.pdf", "жалдау-2026.pdf"], "done": ["жалдау-2025.pdf оқылды, 14 бет", "жалдау-2026.pdf оқылды, 16 бет", "3 айырмашылық табылды"], "output": "Айырмашылық.md", "rows": [["Айлық төлем", "440 000 → 500 000 ₸"], ["Шығу туралы ескерту", "30 → 60 күн"], ["Кепіл", "1 → 2 ай"]] },
+      { "name": "Шығындарды жинау", "task": "Үш айдың шығындарын бір кестеге жина", "folder": "Шығындар", "files": ["қаңтар.csv", "ақпан.csv", "наурыз.csv"], "done": ["3 кесте оқылды", "Бірдей баптар біріктірілді", "Қорытынды есептелді"], "output": "Жиынтық.csv", "rows": [["Жалдау", "1 320 000 ₸"], ["Жарнама", "530 000 ₸"], ["Жеткізу", "225 000 ₸"], ["Барлығы", "2 075 000 ₸"]] },
+      { "name": "Сайт жасау", "task": "Кофехананың бетін жаса: мәзір, мекенжай және жұмыс уақыты", "folder": "Кофехана", "files": ["мәзір.txt", "мекенжай.txt"], "done": ["Мәзір мен мекенжай оқылды", "Бет жасалды", "index.html қалтаға сақталды"], "output": "index.html", "page": { "title": "«Таң» кофеханасы", "text": "Абай даңғылы, 12. Күн сайын 8:00–21:00", "menu": ["Капучино 1 200 ₸", "Бауырсақ 700 ₸"] } }
+    ],
+    "tasksTitle": "Дайын тапсырмадан бастаңыз", "tasksLead": "Тапсырманы бассаңыз, мәтіні өріске түседі. Оны өзіңізге қарай өзгертуге болады.", "select": "Таңдау",
+    "jobs": [
+      { "name": "Ұзын PDF-ті талдау", "text": "Бет нөмірлері көрсетілген қысқаша мазмұн", "task": "Осы қалтадағы PDF-ті оқып, бет нөмірлерімен қысқаша мазмұнын жаса" },
+      { "name": "CSV кестелерін біріктіру", "text": "Он файлдың орнына бір кесте және қорытынды", "task": "Қалтадағы барлық CSV кестелерін біріктіріп, қорытындысын есепте" },
+      { "name": "Жазбалардан есеп жинау", "text": "Тұжырымдар, тапсырмалар және мерзімдер бір файлда", "task": "Қалтадағы жазбаларды оқып, есеп жина: тұжырымдар, тапсырмалар, мерзімдер" },
+      { "name": "Сайт бетін бақылау", "text": "Өткен жолдан бері сайтта не өзгерді", "task": "[мекенжайды қойыңыз] бетін ашып, қалтадағы алдыңғы көшірмемен салыстыр және өзгерістерді сипатта" },
+      { "name": "Сайт-визитка жасау", "text": "Браузерде ашуға болатын дайын бет", "task": "Осы қалтадағы файлдағы сипаттама бойынша сайт-визитка жаса" },
+      { "name": "Клиенттерге хат дайындау", "text": "Тізімдегі әр адамға бөлек мәтін", "task": "Кестеден клиенттер тізімін алып, әрқайсысына хатты бөлек файлмен дайында" }
+    ],
+    "scheduleTitle": "Қайталанатын жұмысты Arni кесте бойынша орындайды", "scheduleLead": "Тапсырманы бір рет сипаттап, қалта мен уақытты таңдаңыз. Шағын дүкеннің аптасы осындай болуы мүмкін.",
+    "days": ["Дс", "Сс", "Ср", "Бс", "Жм", "Сн", "Жс"], "daily": "9:00 Кешегі сатылым", "weekly": "10:00 Апталық есеп", "prices": "12:00 Бәсекелес бағасы",
+    "facts": [
+      { "title": "Сағат, күн немесе апта сайын", "text": "Немесе дәл қазір керек болса, түйме арқылы." },
+      { "title": "Нәтиже қалтада немесе Telegram-да", "text": "Дайын файл немесе хабарламадағы қысқаша мәлімет." },
+      { "title": "Компьютер қосулы болуы керек", "text": "Arni трейде күтеді. Уақыт өтіп кетсе, тапсырма кейін бір рет іске қосылады." }
+    ],
+    "confirmLabel": "Файлды өзгертуге сұраныс мысалы", "confirmTitle": "Arni «Баға.csv» файлын өзгерткісі келеді", "confirmBefore": "Капучино; 1100", "confirmAfter": "Капучино; 1200", "allow": "Рұқсат беру", "decline": "Бас тарту",
+    "controlTitle": "Соңғы шешім сізде",
+    "rules": [
+      { "title": "Қалтаны сіз таңдайсыз", "text": "Arni сіз ашқан жобамен жұмыс істейді." },
+      { "title": "Алдымен сұрақ, содан кейін түзету", "text": "Arni қолданбасы өзгерістерді көрсетіп, келісіміңізді күтеді. Командаларды да содан кейін ғана іске қосады." },
+      { "title": "Файлдар өзіңізде қалады", "text": "Жауап беру үшін Arni тапсырмаға қажет мәтінді ЖИ моделіне жібереді. Сыртқа беруге болмайтын деректерді тапсырмаңыз." }
+    ],
+    "pricingTitle": "Қанша төлесеңіз, сонша аласыз", "pricingLead": "Баланс рубльмен көрсетіледі, шартты ұпайлар жоқ. Әр сұраныс өз құнын есептен шығарады.",
+    "periodLabel": "Төлем кезеңі", "month": "Ай", "year": "Жыл", "perMonth": "айына", "perYear": "жылына",
+    "freeModels": "Тегін модельдер", "freeLimit": "күндік шектеу", "freeApps": "Чат, Arni және ArniCode", "freeAll": "бәрі", "startFree": "Тегін бастау",
+    "credit": "Әр 30 күнде сұраныстарға", "bonus": "Amazon модельдері мен суреттерге бонус", "choose": "«{name}» таңдау",
+    "limits": "Сома бір айға жетуі үшін 5 сағатта 15%-ға дейін, аптасына 40%-ға дейін жұмсауға болады. Қалдық қолданбада және кабинетте көрінеді.",
+    "company": "<b>Компанияға:</b> айына бір орынға {price} бастап, кемінде {seats} орын. Бізге жазыңыз: {mail}.", "kztNote": "Теңгедегі бағалар шамамен берілген, төлем рубльмен.",
+    "appsTitle": "Бір аккаунт, жұмыс істеудің үш жолы", "arniText": "Құжаттар, кестелер, жоспарлы тапсырмалар. Windows 7-де де жұмыс істейтін жеңіл қолданба.", "downloadWindows": "Windows үшін жүктеу", "bit32": "32 биттік",
+    "codeText": "Сайттар мен бағдарламалар. Windows және Mac үшін агенті бар код редакторы.", "macArm": "Mac M1 және жаңарақ", "chatName": "Чат", "chatText": "Браузердегі сұрақтар, мәтіндер және суреттер. Ештеңе орнатудың қажеті жоқ.", "openChat": "Чатты ашу",
+    "faqTitle": "Жиі қойылатын сұрақтар",
+    "faq": [
+      { "q": "Бағдарламалай білу керек пе?", "a": "Жоқ. Тапсырманы қарапайым сөзбен сипаттаңыз. Бірдеңе жетіспесе, Arni сұрайды." },
+      { "q": "Тегін не істеуге болады?", "a": "Чатты, Arni мен ArniCode-ты тегін модельдермен пайдалануға болады. Олардың күндік шектеуі бар. Бастау үшін карта қажет емес." },
+      { "q": "Arni қандай файлдарды түсінеді?", "a": "Мәтін, CSV кестелері, код және мәтіні бар PDF. Мәтін қабаты жоқ сканерленген PDF-ті агент әзірге оқымайды." },
+      { "q": "Arni-дің қарапайым ЖИ чатынан айырмашылығы неде?", "a": "Чат мәтінмен жауап береді. Arni қалтадағы файлдарды ашып, түзетіп, дайын нәтижені сол жерге сақтайды." },
+      { "q": "Ескі компьютерге жарай ма?", "a": "Иә, егер онда Windows 7 SP1 немесе одан жаңа нұсқа мен .NET Framework 4.8 болса. 32 биттік нұсқасы бар." },
+      { "q": "Тарифтерге қандай модельдер кіреді?", "a": "«Старт» тарифінде: {start}. «Профи» қосымша береді: {pro}." }
+    ],
+    "question": "Сұрағыңыз бар ма? Бізге жазыңыз:", "endTitle": "Бірінші қай тапсырманы бересіз?", "endButton": "Тапсырма жазу",
+    "copied": "Тапсырма көшірілді", "copyManually": "Тапсырманы көшіріп алыңыз", "nextApp": "Қолданбаны орнатып, кіріңіз де, тапсырманы қойыңыз. Қалтамен тек қолданбада жұмыс істеуге болады.", "nextBrowser": "Чатқа кіріп, тапсырманы қойыңыз. Қалталармен жұмыс істеу үшін компьютердегі қолданба керек.",
+    "windowsNote": "64 биттік Windows 7 SP1 және одан жаңа нұсқаларға жарайды.", "getArni": "Windows үшін Arni жүктеу", "getMacArm": "Mac M1 және жаңарақ үшін ArniCode жүктеу", "back": "Тапсырмаға оралу"
+  },
+  "en": {
+    "title": "Arni: an AI assistant for your files",
+    "description": "Arni reads PDFs, combines spreadsheets, writes reports, and builds websites right in a folder on your computer.",
+    "navLabel": "Main navigation", "navTasks": "Tasks", "navPricing": "Pricing", "navDownload": "Download", "navFaq": "Questions", "signIn": "Sign in",
+    "heroTitle": "Hand your file work to Arni",
+    "heroLead": "It reads PDFs, puts reports together, and builds websites. On your own computer.",
+    "taskLabel": "What do you need done?", "taskPlaceholder": "For example: combine three months of expenses into one table", "empty": "Write a task or pick an example",
+    "tryFree": "Try it free", "signInNote": "Sign in with Yandex or Google. No card needed.",
+    "examplesLabel": "Example tasks", "exampleNote": "This is an example: the files and figures in the window are made up.",
+    "scenes": [
+      { "name": "Compare contracts", "task": "Compare the two lease contracts and list what changed", "folder": "Contracts", "files": ["lease-2025.pdf", "lease-2026.pdf"], "done": ["Read lease-2025.pdf, 14 pages", "Read lease-2026.pdf, 16 pages", "Found 3 differences"], "output": "Changes.md", "rows": [["Monthly rent", "$800 → $920"], ["Notice to leave", "30 → 60 days"], ["Deposit", "1 → 2 months"]] },
+      { "name": "Combine expenses", "task": "Combine three months of expenses into one table", "folder": "Expenses", "files": ["january.csv", "february.csv", "march.csv"], "done": ["Read 3 tables", "Merged matching categories", "Added up the total"], "output": "Summary.csv", "rows": [["Rent", "$2,400"], ["Advertising", "$965"], ["Delivery", "$412"], ["Total", "$3,777"]] },
+      { "name": "Build a website", "task": "Build a page for a coffee shop: menu, address, and opening hours", "folder": "Coffee shop", "files": ["menu.txt", "address.txt"], "done": ["Read the menu and address", "Built the page", "Saved index.html to the folder"], "output": "index.html", "page": { "title": "Morning Coffee", "text": "12 Garden Street. Open daily, 8 am to 9 pm", "menu": ["Cappuccino $3", "Pancakes $5"] } }
+    ],
+    "tasksTitle": "Start with a ready-made task", "tasksLead": "Pick a task and its text appears in the field. Edit it to suit you.", "select": "Pick",
+    "jobs": [
+      { "name": "Digest a long PDF", "text": "A summary that points to the pages", "task": "Read the PDF in this folder and write a summary with page numbers" },
+      { "name": "Combine CSV tables", "text": "One table with totals instead of ten files", "task": "Combine all CSV tables in the folder into one and add up the totals" },
+      { "name": "Turn notes into a report", "text": "Findings, tasks, and dates in one file", "task": "Read the notes in the folder and write a report: findings, tasks, dates" },
+      { "name": "Watch a web page", "text": "What changed on the site since last time", "task": "Open the page at [paste the address], compare it with the previous copy in the folder, and describe the changes" },
+      { "name": "Build a simple website", "text": "A finished page you can open in a browser", "task": "Build a one-page website from the description in this folder" },
+      { "name": "Prepare client letters", "text": "A separate text for each person on the list", "task": "Take the client list from the table and prepare a letter to each one as a separate file" }
+    ],
+    "scheduleTitle": "Arni does repeat work on a schedule", "scheduleLead": "Describe the task once, then choose a folder and a time. A small shop's week could look like this.",
+    "days": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], "daily": "9:00 Yesterday's sales", "weekly": "10:00 Weekly report", "prices": "12:00 Rival prices",
+    "facts": [
+      { "title": "Every hour, day, or week", "text": "Or at the press of a button when you need it now." },
+      { "title": "Results in a folder or Telegram", "text": "A finished file or a short summary in a message." },
+      { "title": "Your computer has to be on", "text": "Arni waits in the tray. If it misses a time, the task runs once later." }
+    ],
+    "confirmLabel": "Example of a request to change a file", "confirmTitle": "Arni wants to change “Prices.csv”", "confirmBefore": "Cappuccino; 2.80", "confirmAfter": "Cappuccino; 3.00", "allow": "Allow", "decline": "Decline",
+    "controlTitle": "You have the final say",
+    "rules": [
+      { "title": "You choose the folder", "text": "Arni works with the project you open." },
+      { "title": "It asks before it edits", "text": "The Arni app shows the changes and waits for your approval. It runs commands only after that too." },
+      { "title": "Your files stay with you", "text": "To answer, Arni sends the AI model the text the task needs. Don't give it anything you aren't allowed to share." }
+    ],
+    "pricingTitle": "You get what you pay for, ruble for ruble", "pricingLead": "Your balance is in rubles, not made-up points. Each request takes off what it costs.",
+    "periodLabel": "Billing period", "month": "Month", "year": "Year", "perMonth": "per month", "perYear": "per year",
+    "freeModels": "Free models", "freeLimit": "daily limit", "freeApps": "Chat, Arni, and ArniCode", "freeAll": "all", "startFree": "Start for free",
+    "credit": "For requests every 30 days", "bonus": "Bonus for Amazon models and images", "choose": "Choose {name}",
+    "limits": "To make the amount last all month, you can spend up to 15% in 5 hours and up to 40% in a week. The app and your account show what is left.",
+    "company": "<b>For companies:</b> from {price} per seat per month, {seats} seats or more. Write to {mail}.", "kztNote": "Tenge prices are approximate; you pay in rubles.",
+    "appsTitle": "One account, three ways to work", "arniText": "Documents, tables, and scheduled tasks. A light app that runs even on Windows 7.", "downloadWindows": "Download for Windows", "bit32": "32-bit",
+    "codeText": "Websites and programs. A code editor with an agent for Windows and Mac.", "macArm": "Mac M1 and newer", "chatName": "Chat", "chatText": "Questions, text, and images in your browser. Nothing to install.", "openChat": "Open the chat",
+    "faqTitle": "Common questions",
+    "faq": [
+      { "q": "Do I need to know how to code?", "a": "No. Describe the task in plain words. If something is missing, Arni will ask." },
+      { "q": "What can I do for free?", "a": "Use the chat, Arni, and ArniCode with free models. They have a daily limit. You don't need a card to start." },
+      { "q": "Which files does Arni understand?", "a": "Text, CSV tables, code, and PDFs that contain text. The agent can't read a scanned PDF without a text layer yet." },
+      { "q": "How is Arni different from a regular AI chat?", "a": "A chat answers with text. Arni opens the files in your folder, edits them, and saves the finished result there." },
+      { "q": "Will it run on an old computer?", "a": "Yes, if it has Windows 7 SP1 or newer and .NET Framework 4.8. There is a 32-bit version." },
+      { "q": "Which models are in the plans?", "a": "Start includes {start}. Pro adds {pro}." }
+    ],
+    "question": "Have a question? Write to us:", "endTitle": "What will you hand over first?", "endButton": "Write a task",
+    "copied": "Task copied", "copyManually": "Copy your task", "nextApp": "Install the app, sign in, and paste the task. Only the app can work with a folder.", "nextBrowser": "Sign in to the chat and paste the task. To work with folders, you'll need the app on a computer.",
+    "windowsNote": "For 64-bit Windows 7 SP1 and newer.", "getArni": "Download Arni for Windows", "getMacArm": "Download ArniCode for Mac M1 and newer", "back": "Back to the task"
+  }
+}
