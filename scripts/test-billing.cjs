@@ -342,16 +342,18 @@ async function main() {
 		await prisma.user.update({ where: { id: userId }, data: { plan: 'FREE', tokenBalance: 0, llmProvider: 'OPENROUTER', freeStepsToday: 0, freeStepsDay: null, freeStepsTotal: 0 } });
 		let mode = 'json';
 		let calls = 0;
+		let hops = [];
+		let acceptAfter = Infinity;
 		const originalLoad = Module._load;
 		const file = require.resolve('../src/app/api/chat/completions/route.ts');
 		delete require.cache[file];
 		Module._load = function (name, parent, ...rest) {
 			if (name === '@/lib/jwt') { return { decryptJWT: async () => ({ userId }) }; }
 			if (name === 'next/server') { return { ...originalLoad.call(this, name, parent, ...rest), after: () => {} }; }
-			if (name === '@/lib/openRouterStatus') { return { routeFreeModel: async model => ({ model }), rememberUnavailable: () => {}, rememberRejected: () => {}, isModelAccessDenied: () => false, isRetryableFreeModelFailure: async response => [429, 502, 503].includes(response.status) }; }
+			if (name === '@/lib/openRouterStatus') { return { routeFreeModel: async model => hops.length ? { model: hops.shift(), routedFrom: model } : { model, routedFrom: null }, rememberUnavailable: () => {}, rememberRejected: () => {}, isModelAccessDenied: () => false, isRetryableFreeModelFailure: async response => [429, 502, 503].includes(response.status) }; }
 			if (name === '@/lib/llm/openrouter') { return { completeWithOpenRouter: async () => {
 				calls++;
-				if (mode === 'error') { return new Response('refused', { status: 429 }); }
+				if (mode === 'error' && calls <= acceptAfter) { return new Response('refused', { status: 429 }); }
 				if (mode === 'stream') { return new Response('data: {"usage":{"prompt_tokens":10,"completion_tokens":2}}\n\ndata: [DONE]\n\n'); }
 				return Response.json({ usage: { prompt_tokens: 10, completion_tokens: 2 } });
 			} }; }
@@ -366,9 +368,22 @@ async function main() {
 		assert.equal(response.headers.get('X-Free-Steps-Remaining'), String(freeDailyStepLimit() - 2));
 		await response.text();
 		mode = 'error';
-		assert.equal((await chat(request(false))).status, 429);
+		const outcome = async () => {
+			const start = calls;
+			const reply = await chat(request(false));
+			return [reply.status, (await reply.json()).error?.code, reply.headers.get('X-Arni-Served-Model'), calls - start];
+		};
+		assert.deepEqual(await outcome(), [429, 'free_models_overloaded', null, 1]);
+		hops = ['a:free', 'b:free', 'c:free', 'd:free'];
+		assert.deepEqual(await outcome(), [429, 'free_models_overloaded', null, 4], 'three replacements at most, and no step is spent');
+		assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: userId } })).freeStepsToday, 2);
+		hops = ['a:free', 'b:free', 'c:free'];
+		acceptAfter = calls + 2;
+		assert.deepEqual(await outcome(), [200, undefined, 'c:free', 3], 'the second replacement answers; a:free was chosen before the first call');
+		hops = [];
+		acceptAfter = Infinity;
 		const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
-		assert.deepEqual({ tokens: user.tokenBalance, daily: user.freeStepsToday, total: user.freeStepsTotal, budgets: await prisma.accountBudget.count({ where: { userId } }) }, { tokens: 0, daily: 2, total: 2, budgets: 0 });
+		assert.deepEqual({ tokens: user.tokenBalance, daily: user.freeStepsToday, total: user.freeStepsTotal, budgets: await prisma.accountBudget.count({ where: { userId } }) }, { tokens: 0, daily: 3, total: 3, budgets: 0 });
 		await prisma.user.update({ where: { id: userId }, data: { freeStepsToday: freeDailyStepLimit() } });
 		const before = calls;
 		assert.equal((await chat(request(false))).status, 429);
@@ -985,9 +1000,9 @@ async function main() {
 		delete require.cache[file];
 		const answer = source => async (body, forced) => {
 			sent.push([source, source === 'bedrock' ? forced : body.model, body]);
-			if (mode === 'refused' || mode === 'aws-refused' && source === 'bedrock') { return Response.json({ error: 'busy' }, { status: 429 }); }
-			if (source === 'bedrock' && ['server-error', 'timeout', 'aws-down'].includes(mode)) {
-				return Response.json({ error: 'failed' }, { status: mode === 'timeout' ? 408 : 502, headers: mode === 'aws-down' ? { 'X-Llm-Not-Billed': '1' } : {} });
+			if (mode === 'refused' || mode === 'aws-refused' && source === 'bedrock' || mode.startsWith('router-refused') && source === 'openrouter') { return Response.json({ error: 'busy' }, { status: 429 }); }
+			if (source === 'bedrock' && ['server-error', 'timeout', 'aws-down', 'router-refused-aws-down'].includes(mode)) {
+				return Response.json({ error: 'failed' }, { status: mode === 'timeout' ? 408 : 502, headers: mode.endsWith('aws-down') ? { 'X-Llm-Not-Billed': '1' } : {} });
 			}
 			if (mode === 'no-usage') { return Response.json({ choices: [{ message: { role: 'assistant', content: 'ok' } }] }); }
 			return Response.json({ choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: 10_000, completion_tokens: 100 } });
@@ -1001,9 +1016,9 @@ async function main() {
 		let chat;
 		try { chat = require(file).POST; } finally { Module._load = originalLoad; }
 		const headersFor = async id => ({ Authorization: `Bearer ${await encryptJWT({ userId: id })}`, 'Content-Type': 'application/json' });
-		const ask = async (id, content = 'gift') => {
+		const ask = async (id, content = 'gift', picked = PICK) => {
 			const response = await chat(new NextRequest('http://localhost/api/chat/completions', { method: 'POST', headers: await headersFor(id),
-				body: JSON.stringify({ model: PICK, messages: [{ role: 'user', content }], stream: false }) }));
+				body: JSON.stringify({ model: picked, messages: [{ role: 'user', content }], stream: false }) }));
 			await response.text();
 			return [response.status, sent.at(-1)[0], response.headers.get('X-Arni-Routed-From')];
 		};
@@ -1151,6 +1166,28 @@ async function main() {
 				const replaced = failure !== 'no-usage';
 				assert.deepEqual([answered, free.map(row => [row.costMicros, row.requestId])], [[200, replaced ? 'openrouter' : 'bedrock', replaced ? PICK : null], replaced ? [[0, `${held.requestId}-free`]] : []], failure);
 			}
+
+			// Another free model was picked and every OpenRouter model is busy: the free Bedrock model is the last resort.
+			mode = 'ok';
+			set({ FREE_BEDROCK_ENABLED: 'false' });
+			await ask(late.id);
+			const busy = sent.at(-1)[1];
+			await prisma.usageLog.deleteMany({ where: { userId: { in: [late.id, crowd.id, payer.id] } } });
+			set({});
+			mode = 'router-refused';
+			const before = await steps(late.id);
+			assert.deepEqual([await ask(late.id, 'gift', busy), await booked(late.id), await steps(late.id) - before], [[200, 'bedrock', busy], 1, 1], 'one free step, booked under the caps');
+			const rescued = await prisma.usageLog.findFirstOrThrow({ where: { userId: late.id, source: 'bedrock' } });
+			assert.deepEqual([rescued.model, rescued.costMicros, rescued.accounting], [model, 0, 'reported']);
+			assert.deepEqual([(await ask(late.id, image, busy))[0], await booked(late.id)], [429, 1], 'a screenshot is not sent to a text model');
+			set({ FREE_BEDROCK_STEPS_PER_DAY: '1' });
+			assert.deepEqual([(await ask(late.id, 'gift', busy))[0], await booked(late.id)], [429, 1], 'the daily cap holds');
+			set({});
+			mode = 'router-refused-aws-down';
+			assert.deepEqual([(await ask(late.id, 'gift', busy))[0], await booked(late.id), await steps(late.id) - before], [429, 1, 1], 'nobody answered: no step, no booking');
+			await prisma.accountBudget.update({ where: { userId: payer.id }, data: { balanceMicros: 1, validUntil: new Date(Date.now() + 86_400_000) } });
+			mode = 'router-refused';
+			assert.deepEqual([(await ask(payer.id, 'gift', busy))[0], await booked(payer.id)], [429, 0], 'a paying account takes no place');
 		} finally {
 			for (const key of Object.keys(process.env).filter(name => name.startsWith('FREE_BEDROCK_'))) { delete process.env[key]; }
 		}
