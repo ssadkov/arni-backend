@@ -61,18 +61,21 @@
       "features": {
         "ru": [
           "DeepSeek V4.1 Flash, GPT-6 Luna и Claude Haiku 5.5",
+          "Модели без цензуры: DeepSeek V4.1 Flash и Qwen 3.8 27B",
           "Каждые 30 дней 990 ₽ на запросы к моделям тарифа",
           "Бонус Amazon 495 ₽ на модели AWS Bedrock и картинки",
           "Оплата в кабинете после регистрации"
         ],
         "kk": [
           "DeepSeek V4.1 Flash, GPT-6 Luna және Claude Haiku 5.5",
+          "Цензурасыз модельдер: DeepSeek V4.1 Flash және Qwen 3.8 27B",
           "Әр 30 күн сайын тариф модельдеріне 990 ₽",
           "AWS Bedrock модельдері мен суреттерге Amazon бонусы 495 ₽",
           "Тіркелгеннен кейін кабинетте төлеу"
         ],
         "en": [
           "DeepSeek V4.1 Flash, GPT-6 Luna and Claude Haiku 5.5",
+          "Uncensored models: DeepSeek V4.1 Flash and Qwen 3.8 27B",
           "990 ₽ for model requests every 30 days",
           "495 ₽ Amazon bonus for AWS Bedrock models and images",
           "Pay in the account after sign-up"
