@@ -1,49 +1,51 @@
-import prisma from '@/lib/prisma';
-import { formatBillingRub, billingRates } from '@/lib/billingCurrency';
+import { Prisma } from '@prisma/client';
+import { classifyPaymentProduct } from '@/lib/adminDashboardLogic';
+import { paymentsWithEmail, REVIEW_PAYMENT_STATUSES } from '@/lib/adminOverview';
+import { billingRates, formatBillingRub } from '@/lib/billingCurrency';
+import { Badge, Chips, num, PageTitle, Panel, PAYMENT_STATUS, Problem, rubles, Table, UserLink, when } from '../ui';
 
 export const dynamic = 'force-dynamic';
 
-const LABELS: Record<string, string> = {
-	PENDING: 'В обработке', CANCELED: 'Отказ', FAILED: 'Ошибка', PAID: 'Оплачен', REFUNDED: 'Возврат', UNKNOWN: 'Неизвестный',
-	// Paid, but no plan was opened: check the amount and open or refund by hand.
-	AMOUNT_MISMATCH: 'Оплачен, сумма не равна цене тарифа', PLAN_HIDDEN: 'Оплачен, тарифы ещё не включены', PLAN_NOT_FOR_SALE: 'Оплачен, тариф не продаётся',
+const LIMIT = 200;
+const PRODUCTS = { plan: 'Тариф', topup: 'Пополнение', other: 'Другое' };
+const VIEWS = {
+	all: { label: 'Все', where: Prisma.sql`true` },
+	review: { label: 'Разобрать', where: Prisma.sql`p."status" IN (${Prisma.join(REVIEW_PAYMENT_STATUSES)}) AND NOT p."testMode"` },
+	paid: { label: 'Оплачены', where: Prisma.sql`p."status" = 'PAID' AND NOT p."testMode"` },
+	refunded: { label: 'Возвраты', where: Prisma.sql`p."status" = 'REFUNDED'` },
+	unpaid: { label: 'Не дошли до оплаты', where: Prisma.sql`p."status" IN ('PENDING', 'CANCELED', 'FAILED', 'UNKNOWN')` },
 };
 
-export default async function PaymentsPage() {
-	let dbError = false;
-	let notices: Awaited<ReturnType<typeof prisma.paymentNotice.findMany>> = [];
-	try {
-		notices = await prisma.paymentNotice.findMany({ orderBy: { createdAt: 'desc' }, take: 50 });
-	} catch {
-		dbError = true;
-	}
-	const [users, rates] = await Promise.all([
-		notices.length ? prisma.user.findMany({ where: { id: { in: notices.map(row => row.userId) } }, select: { id: true, email: true } }) : [],
-		billingRates(),
-	]);
-	const email = new Map(users.map(user => [user.id, user.email]));
+export default async function PaymentsPage({ searchParams }: { searchParams: Promise<{ show?: string | string[] }> }) {
+	const { show } = await searchParams;
+	const view = Object.keys(VIEWS).find(key => key === show) as keyof typeof VIEWS | undefined ?? 'all';
+	const [rows, rates] = await Promise.all([paymentsWithEmail(VIEWS[view].where, LIMIT).catch(() => null), billingRates()]);
+	const paid = rows?.filter(row => row.status === 'PAID' && !row.testMode) ?? [];
 	return (
-		<div className="space-y-6">
-			<h2 className="text-2xl font-bold text-gray-800">Платежи</h2>
-			{dbError && <div className="bg-red-50 border-l-4 border-red-500 p-4 text-red-700">Таблица платежей ещё не создана. Примените SQL биллинга.</div>}
-			<div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-x-auto">
-				<table className="min-w-full text-sm">
-					<thead className="bg-gray-50 text-left text-xs uppercase text-gray-500">
-						<tr>{['Счёт', 'Пользователь', 'Статус', 'Сумма', 'Начислено', 'Когда'].map(heading => <th key={heading} className="px-4 py-3">{heading}</th>)}</tr>
-					</thead>
-					<tbody className="divide-y divide-gray-100">
-						{notices.map(row => <tr key={row.idAccount}>
-							<td className="px-4 py-3">{row.accountNumber || row.idAccount}{row.testMode ? <div className="text-xs text-gray-500">тест</div> : null}</td>
-							<td className="px-4 py-3">{email.get(row.userId) || row.userId}</td>
-							<td className="px-4 py-3">{LABELS[row.status] || row.status}</td>
-							<td className="px-4 py-3">{(row.amountKopecks / 100).toLocaleString('ru-RU')} ₽</td>
-							<td className="px-4 py-3">{formatBillingRub(row.creditedMicros, rates.RUB, 2)}</td>
-							<td className="px-4 py-3">{row.createdAt.toLocaleString('ru-RU', { timeZone: 'Asia/Qyzylorda' })}</td>
-						</tr>)}
-						{notices.length === 0 && !dbError && <tr><td className="px-4 py-8 text-center text-gray-500" colSpan={6}>Платежей пока нет.</td></tr>}
-					</tbody>
-				</table>
-			</div>
+		<div className="space-y-4">
+			<PageTitle title="Платежи" note={rows && paid.length ? `Оплачено на экране: ${num(paid.length)} на ${rubles(paid.reduce((sum, row) => sum + row.amountKopecks, 0))}` : undefined} />
+			{!rows && <Problem>Платежи не загрузились: запрос к базе не прошёл.</Problem>}
+			<Chips items={Object.entries(VIEWS).map(([key, item]) => ({ label: item.label, href: key === 'all' ? '/admin/payments' : `/admin/payments?show=${key}`, active: key === view }))} />
+			{view === 'review' && <p className="text-sm text-gray-600">Деньги пришли, но тариф не открылся. Откройте карточку человека и назначьте тариф вручную или оформите возврат в АвтоОфисе.</p>}
+			<Panel flush>
+				<Table head={['Когда', 'Пользователь', 'Что купил', 'Статус', { label: 'Сумма', right: true }, { label: 'Начислено', right: true }, 'Счёт']} empty={rows?.length === 0 ? (view === 'review' ? 'Разбирать нечего.' : 'Платежей здесь пока нет.') : null}>
+					{rows?.map(row => {
+						const status = PAYMENT_STATUS[row.status] ?? { text: row.status, tone: 'gray' as const };
+						return (
+							<tr key={row.idAccount} className="hover:bg-gray-50">
+								<td className="px-4 py-3 whitespace-nowrap text-gray-600">{when(row.at)}</td>
+								<td className="px-4 py-3"><UserLink id={row.userId} email={row.email} /></td>
+								<td className="px-4 py-3">{PRODUCTS[classifyPaymentProduct(row.idRate)]}</td>
+								<td className="px-4 py-3"><Badge tone={status.tone}>{status.text}</Badge>{row.testMode && <> <Badge>тест</Badge></>}</td>
+								<td className="px-4 py-3 text-right font-medium whitespace-nowrap tabular-nums">{rubles(row.amountKopecks)}</td>
+								<td className="px-4 py-3 text-right whitespace-nowrap text-gray-600 tabular-nums">{row.creditedMicros ? formatBillingRub(row.creditedMicros, rates.RUB, 0) : '—'}</td>
+								<td className="px-4 py-3 text-gray-500">{row.accountNumber || row.idAccount}</td>
+							</tr>
+						);
+					})}
+				</Table>
+			</Panel>
+			{rows?.length === LIMIT && <p className="text-sm text-gray-500">Показаны последние {LIMIT}.</p>}
 		</div>
 	);
 }

@@ -23,7 +23,7 @@ test('buildDayKeys returns continuous oldest-first local date keys', () => {
 	const now = new Date('2026-12-21T12:00:00.000Z');
 	const keys = buildDayKeys(3, now, 'Asia/Yekaterinburg');
 	assert.deepEqual(keys, ['2026-12-19', '2026-12-20', '2026-12-21']);
-	assert.equal(formatShortDay('2026-12-21'), 'Dec 21');
+	assert.equal(formatShortDay('2026-12-21'), '21 дек.');
 });
 
 test('computeCacheHitRate computes clamped percentage of prompt tokens served from cache', () => {
@@ -68,6 +68,6 @@ test('classifyPaymentProduct distinguishes plans, top-ups, and unknown products'
 
 test('shortModelLabel trims provider prefixes and version suffixes', () => {
 	assert.equal(shortModelLabel('deepseek/deepseek-v4.1-flash-1017'), 'deepseek-v4.1-flash-1017');
-	assert.equal(shortModelLabel('nvidia/nemotron-3-ultra-550b-a55b:free'), 'nemotron-3-ultra-550b-a55b (free)');
+	assert.equal(shortModelLabel('nvidia/nemotron-3-ultra-550b-a55b:free'), 'nemotron-3-ultra-550b-a55b (бесплатно)');
 	assert.equal(shortModelLabel('stability.stable-image-core-v1:1'), 'stable-image-core');
 });

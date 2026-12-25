@@ -21,7 +21,6 @@ import type {
 } from '@/lib/adminDashboard';
 
 interface DashboardChartsProps {
-	days: number;
 	currencySymbol: string;
 	finance: DailyFinancePoint[];
 	activity: DailyActivityPoint[];
@@ -30,15 +29,15 @@ interface DashboardChartsProps {
 }
 
 function formatMoneyValue(value: number, symbol: string): string {
-	const formatted = new Intl.NumberFormat('en-US', {
+	const formatted = new Intl.NumberFormat('ru-RU', {
 		maximumFractionDigits: value >= 100 ? 0 : 2,
 	}).format(value);
 	return symbol === '$' ? `$${formatted}` : `${formatted} ${symbol}`;
 }
 
 function formatAxisCompact(value: number): string {
-	if (Math.abs(value) >= 1_000_000) { return `${(value / 1_000_000).toFixed(1)}M`; }
-	if (Math.abs(value) >= 1_000) { return `${(value / 1_000).toFixed(1)}k`; }
+	if (Math.abs(value) >= 1_000_000) { return `${(value / 1_000_000).toLocaleString('ru-RU', { maximumFractionDigits: 1 })} млн`; }
+	if (Math.abs(value) >= 1_000) { return `${(value / 1_000).toLocaleString('ru-RU', { maximumFractionDigits: 1 })} тыс.`; }
 	return String(value);
 }
 
@@ -80,7 +79,6 @@ function EmptyState({ text }: { text: string }) {
 }
 
 export default function DashboardCharts({
-	days,
 	currencySymbol,
 	finance,
 	activity,
@@ -101,29 +99,29 @@ export default function DashboardCharts({
 	);
 
 	return (
-		<div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+		<div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
 			{/* 1. Revenue vs API Cost */}
-			<section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
+			<section className="bg-white rounded-xl border border-gray-200 p-5 min-w-0">
 				<div className="flex flex-wrap items-center justify-between gap-2 mb-4">
 					<div>
-						<h3 className="text-base font-semibold text-gray-900">Revenue & API Cost ({days}d)</h3>
+						<h3 className="text-base font-semibold text-gray-900">Деньги по дням</h3>
 						<p className="text-xs text-gray-500">
 							{financeMode === 'overview'
-								? 'Daily paid invoices vs user spend and actual provider bill.'
-								: 'Actual provider cost split between OpenRouter (cash) and Bedrock (AWS credits).'}
+								? 'Оплаты клиентов, их расход и наша себестоимость.'
+								: 'Себестоимость: OpenRouter и NEAR платим деньгами, Bedrock кредитами AWS.'}
 						</p>
 					</div>
 					<TogglePill
 						value={financeMode}
 						onChange={setFinanceMode}
 						options={[
-							{ id: 'overview', label: 'Overview' },
-							{ id: 'providers', label: 'Providers' },
+							{ id: 'overview', label: 'Всё вместе' },
+							{ id: 'providers', label: 'Кому платим' },
 						]}
 					/>
 				</div>
 				{!hasFinance ? (
-					<EmptyState text="No payments or billable API usage in this window." />
+					<EmptyState text="За этот период не было оплат и платных запросов." />
 				) : (
 					<div className="h-60 w-full">
 						<ResponsiveContainer width="100%" height="100%">
@@ -131,7 +129,7 @@ export default function DashboardCharts({
 								<ComposedChart data={finance} margin={{ top: 6, right: 8, left: 0, bottom: 0 }}>
 									<CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
 									<XAxis dataKey="label" tick={{ fontSize: 11, fill: '#64748b' }} minTickGap={18} />
-									<YAxis tick={{ fontSize: 11, fill: '#64748b' }} tickFormatter={formatAxisCompact} width={44} />
+									<YAxis tick={{ fontSize: 11, fill: '#64748b' }} tickFormatter={formatAxisCompact} width={58} />
 									<Tooltip
 										formatter={(val, name) => [
 											formatMoneyValue(Number(val ?? 0), currencySymbol),
@@ -140,15 +138,15 @@ export default function DashboardCharts({
 										contentStyle={{ fontSize: 12, borderRadius: 8, borderColor: '#e2e8f0' }}
 									/>
 									<Legend wrapperStyle={{ fontSize: 12 }} />
-									<Bar dataKey="revenueRub" name="Revenue" fill="#10b981" radius={[3, 3, 0, 0]} maxBarSize={20} />
-									<Line type="monotone" dataKey="chargedRub" name="User spend" stroke="#6366f1" strokeWidth={2} dot={false} />
-									<Line type="monotone" dataKey="providerRub" name="Provider cost" stroke="#f59e0b" strokeWidth={2} dot={false} />
+									<Bar dataKey="revenueRub" name="Оплаты" fill="#10b981" radius={[3, 3, 0, 0]} maxBarSize={20} />
+									<Line type="monotone" dataKey="chargedRub" name="Расход клиентов" stroke="#6366f1" strokeWidth={2} dot={false} />
+									<Line type="monotone" dataKey="providerRub" name="Себестоимость" stroke="#f59e0b" strokeWidth={2} dot={false} />
 								</ComposedChart>
 							) : (
 								<BarChart data={finance} margin={{ top: 6, right: 8, left: 0, bottom: 0 }}>
 									<CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
 									<XAxis dataKey="label" tick={{ fontSize: 11, fill: '#64748b' }} minTickGap={18} />
-									<YAxis tick={{ fontSize: 11, fill: '#64748b' }} tickFormatter={formatAxisCompact} width={44} />
+									<YAxis tick={{ fontSize: 11, fill: '#64748b' }} tickFormatter={formatAxisCompact} width={58} />
 									<Tooltip
 										formatter={(val, name) => [
 											formatMoneyValue(Number(val ?? 0), currencySymbol),
@@ -158,7 +156,8 @@ export default function DashboardCharts({
 									/>
 									<Legend wrapperStyle={{ fontSize: 12 }} />
 									<Bar dataKey="openRouterRub" stackId="prov" name="OpenRouter" fill="#f59e0b" maxBarSize={22} />
-									<Bar dataKey="bedrockRub" stackId="prov" name="Bedrock (AWS)" fill="#3b82f6" radius={[3, 3, 0, 0]} maxBarSize={22} />
+									<Bar dataKey="bedrockRub" stackId="prov" name="Bedrock (AWS)" fill="#3b82f6" maxBarSize={22} />
+									<Bar dataKey="otherRub" stackId="prov" name="NEAR и другие" fill="#8b5cf6" radius={[3, 3, 0, 0]} maxBarSize={22} />
 								</BarChart>
 							)}
 						</ResponsiveContainer>
@@ -167,27 +166,27 @@ export default function DashboardCharts({
 			</section>
 
 			{/* 2. Daily Active Users & Signups */}
-			<section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
+			<section className="bg-white rounded-xl border border-gray-200 p-5 min-w-0">
 				<div className="flex flex-wrap items-center justify-between gap-2 mb-4">
 					<div>
-						<h3 className="text-base font-semibold text-gray-900">Daily Active Users & Signups ({days}d)</h3>
+						<h3 className="text-base font-semibold text-gray-900">Люди по дням</h3>
 						<p className="text-xs text-gray-500">
 							{activityMode === 'segment'
-								? 'Unique users with completed requests split by paid vs free activity.'
-								: 'Unique daily users per app client (users can appear in multiple clients).'}
+								? 'Кто получал ответы: с платными запросами и только с бесплатными.'
+								: 'По приложениям. Один человек может быть в нескольких.'}
 						</p>
 					</div>
 					<TogglePill
 						value={activityMode}
 						onChange={setActivityMode}
 						options={[
-							{ id: 'segment', label: 'Paid / Free' },
-							{ id: 'client', label: 'Clients' },
+							{ id: 'segment', label: 'Платно / бесплатно' },
+							{ id: 'client', label: 'Приложения' },
 						]}
 					/>
 				</div>
 				{!hasActivity ? (
-					<EmptyState text="No user activity recorded in this window." />
+					<EmptyState text="За этот период никто не пользовался." />
 				) : (
 					<div className="h-60 w-full">
 						<ResponsiveContainer width="100%" height="100%">
@@ -199,18 +198,18 @@ export default function DashboardCharts({
 								<Legend wrapperStyle={{ fontSize: 12 }} />
 								{activityMode === 'segment' ? (
 									<>
-										<Bar dataKey="dauPaid" stackId="dau" name="Paid DAU" fill="#4f46e5" maxBarSize={20} />
-										<Bar dataKey="dauFree" stackId="dau" name="Free DAU" fill="#cbd5e1" radius={[3, 3, 0, 0]} maxBarSize={20} />
+										<Bar dataKey="dauPaid" stackId="dau" name="Платно" fill="#4f46e5" maxBarSize={20} />
+										<Bar dataKey="dauFree" stackId="dau" name="Бесплатно" fill="#cbd5e1" radius={[3, 3, 0, 0]} maxBarSize={20} />
 									</>
 								) : (
 									<>
 										<Bar dataKey="dauArni" stackId="cli" name="Arni" fill="#4f46e5" maxBarSize={20} />
 										<Bar dataKey="dauArniCode" stackId="cli" name="Arni Code" fill="#0ea5e9" maxBarSize={20} />
-										<Bar dataKey="dauWeb" stackId="cli" name="Web" fill="#10b981" maxBarSize={20} />
-										<Bar dataKey="dauOtherClient" stackId="cli" name="Other" fill="#cbd5e1" radius={[3, 3, 0, 0]} maxBarSize={20} />
+										<Bar dataKey="dauWeb" stackId="cli" name="Веб-чат" fill="#10b981" maxBarSize={20} />
+										<Bar dataKey="dauOtherClient" stackId="cli" name="Другое" fill="#cbd5e1" radius={[3, 3, 0, 0]} maxBarSize={20} />
 									</>
 								)}
-								<Line type="monotone" dataKey="signups" name="New signups" stroke="#10b981" strokeWidth={2} dot={false} />
+								<Line type="monotone" dataKey="signups" name="Регистрации" stroke="#10b981" strokeWidth={2} dot={false} />
 							</ComposedChart>
 						</ResponsiveContainer>
 					</div>
@@ -218,42 +217,42 @@ export default function DashboardCharts({
 			</section>
 
 			{/* 3. Requests & Latency */}
-			<section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
+			<section className="bg-white rounded-xl border border-gray-200 p-5 min-w-0">
 				<div className="mb-4">
-					<h3 className="text-base font-semibold text-gray-900">Requests & p95 Latency ({days}d)</h3>
-					<p className="text-xs text-gray-500">All ModelRequest attempts including upstream 5xx errors and auto-routed fallbacks.</p>
+					<h3 className="text-base font-semibold text-gray-900">Запросы и ожидание</h3>
+					<p className="text-xs text-gray-500">Все попытки, включая сбои и ответы запасных моделей. Линия: дольше неё ждали 5% ответов.</p>
 				</div>
 				{!hasReliability ? (
-					<EmptyState text="No recorded ModelRequest attempts in this window." />
+					<EmptyState text="За этот период запросов не было." />
 				) : (
 					<div className="h-60 w-full">
 						<ResponsiveContainer width="100%" height="100%">
 							<ComposedChart data={reliability} margin={{ top: 6, right: 8, left: 0, bottom: 0 }}>
 								<CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
 								<XAxis dataKey="label" tick={{ fontSize: 11, fill: '#64748b' }} minTickGap={18} />
-								<YAxis yAxisId="left" tick={{ fontSize: 11, fill: '#64748b' }} tickFormatter={formatAxisCompact} width={40} />
+								<YAxis yAxisId="left" tick={{ fontSize: 11, fill: '#64748b' }} tickFormatter={formatAxisCompact} width={58} />
 								<YAxis
 									yAxisId="right"
 									orientation="right"
 									tick={{ fontSize: 11, fill: '#94a3b8' }}
-									tickFormatter={v => `${Math.round(Number(v) / 1000)}s`}
+									tickFormatter={v => `${Math.round(Number(v) / 1000)} с`}
 									width={36}
 								/>
 								<Tooltip
 									formatter={(val, name) => {
-										if (String(name) === 'p95 latency') {
-											return [`${Number(val ?? 0).toLocaleString('en-US')} ms`, String(name)];
+										if (String(name) === 'Долгие ответы') {
+											return [`${Number(val ?? 0).toLocaleString('ru-RU')} мс`, String(name)];
 										}
-										return [Number(val ?? 0).toLocaleString('en-US'), String(name)];
+										return [Number(val ?? 0).toLocaleString('ru-RU'), String(name)];
 									}}
 									contentStyle={{ fontSize: 12, borderRadius: 8, borderColor: '#e2e8f0' }}
 								/>
 								<Legend wrapperStyle={{ fontSize: 12 }} />
-								<Bar yAxisId="left" dataKey="okDirect" stackId="req" name="2xx OK" fill="#10b981" maxBarSize={20} />
-								<Bar yAxisId="left" dataKey="okRouted" stackId="req" name="Fallback OK" fill="#38bdf8" maxBarSize={20} />
-								<Bar yAxisId="left" dataKey="err4xx" stackId="req" name="4xx" fill="#f59e0b" maxBarSize={20} />
-								<Bar yAxisId="left" dataKey="err5xx" stackId="req" name="5xx" fill="#ef4444" radius={[3, 3, 0, 0]} maxBarSize={20} />
-								<Line yAxisId="right" type="monotone" dataKey="p95Ms" name="p95 latency" stroke="#64748b" strokeWidth={1.75} dot={false} />
+								<Bar yAxisId="left" dataKey="okDirect" stackId="req" name="Успешно" fill="#10b981" maxBarSize={20} />
+								<Bar yAxisId="left" dataKey="okRouted" stackId="req" name="Ответила замена" fill="#38bdf8" maxBarSize={20} />
+								<Bar yAxisId="left" dataKey="err4xx" stackId="req" name="Отказ" fill="#f59e0b" maxBarSize={20} />
+								<Bar yAxisId="left" dataKey="err5xx" stackId="req" name="Сбой" fill="#ef4444" radius={[3, 3, 0, 0]} maxBarSize={20} />
+								<Line yAxisId="right" type="monotone" dataKey="p95Ms" name="Долгие ответы" stroke="#64748b" strokeWidth={1.75} dot={false} />
 							</ComposedChart>
 						</ResponsiveContainer>
 					</div>
@@ -261,27 +260,27 @@ export default function DashboardCharts({
 			</section>
 
 			{/* 4. Top Models by Cost / Requests */}
-			<section className="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
+			<section className="bg-white rounded-xl border border-gray-200 p-5 min-w-0">
 				<div className="flex flex-wrap items-center justify-between gap-2 mb-4">
 					<div>
-						<h3 className="text-base font-semibold text-gray-900">Top Models ({days}d)</h3>
+						<h3 className="text-base font-semibold text-gray-900">Модели</h3>
 						<p className="text-xs text-gray-500">
 							{modelMetric === 'cost'
-								? 'Ranked by actual provider cost. Hover for user spend and prompt cache hit rate.'
-								: 'Ranked by completed UsageLog requests.'}
+								? 'По себестоимости. Наведите, чтобы увидеть расход клиентов и долю кэша.'
+								: 'По числу ответов.'}
 						</p>
 					</div>
 					<TogglePill
 						value={modelMetric}
 						onChange={setModelMetric}
 						options={[
-							{ id: 'cost', label: 'By Cost' },
-							{ id: 'requests', label: 'By Requests' },
+							{ id: 'cost', label: 'По деньгам' },
+							{ id: 'requests', label: 'По запросам' },
 						]}
 					/>
 				</div>
 				{sortedModels.length === 0 ? (
-					<EmptyState text="No model completions in this window." />
+					<EmptyState text="За этот период ответов не было." />
 				) : (
 					<div className="h-60 w-full">
 						<ResponsiveContainer width="100%" height="100%">
@@ -310,18 +309,18 @@ export default function DashboardCharts({
 											<div className="bg-white border border-gray-200 rounded-lg shadow-sm px-3 py-2 text-xs space-y-1">
 												<p className="font-mono font-semibold text-gray-900">{item.model}</p>
 												<p className="text-gray-600">
-													Provider cost: <strong className="text-gray-900">{formatMoneyValue(item.providerRub, currencySymbol)}</strong>
+													Себестоимость: <strong className="text-gray-900">{formatMoneyValue(item.providerRub, currencySymbol)}</strong>
 												</p>
 												<p className="text-gray-600">
-													User spend: <strong className="text-gray-900">{formatMoneyValue(item.chargedRub, currencySymbol)}</strong>
+													Расход клиентов: <strong className="text-gray-900">{formatMoneyValue(item.chargedRub, currencySymbol)}</strong>
 												</p>
 												<p className="text-gray-600">
-													Requests: <strong className="text-gray-900">{item.requests.toLocaleString('en-US')}</strong>
-													{item.images > 0 ? ` · Images: ${item.images}` : ''}
+													Запросов: <strong className="text-gray-900">{item.requests.toLocaleString('ru-RU')}</strong>
+													{item.images > 0 ? ` · картинок: ${item.images}` : ''}
 												</p>
 												{item.cacheHitRate !== null && (
 													<p className="text-gray-600">
-														Cache hit: <strong className="text-emerald-700">{item.cacheHitRate.toFixed(1)}%</strong>
+														Из кэша: <strong className="text-emerald-700">{item.cacheHitRate.toFixed(1)}%</strong>
 													</p>
 												)}
 											</div>
@@ -330,7 +329,7 @@ export default function DashboardCharts({
 								/>
 								<Bar
 									dataKey={modelMetric === 'cost' ? 'providerRub' : 'requests'}
-									name={modelMetric === 'cost' ? 'Provider cost' : 'Requests'}
+									name={modelMetric === 'cost' ? 'Себестоимость' : 'Запросы'}
 									fill={modelMetric === 'cost' ? '#6366f1' : '#0ea5e9'}
 									radius={[0, 4, 4, 0]}
 									maxBarSize={18}

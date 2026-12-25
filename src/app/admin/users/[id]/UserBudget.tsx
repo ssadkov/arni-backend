@@ -41,7 +41,7 @@ export default function UserBudget({ userId, budget, rubRate }: { userId: string
 	const currency = rubRate ? '₽' : '$';
 	const amount = (usd: number) => Number((usd * (rubRate ?? 1)).toFixed(2));
 	const maximum = Math.floor(1000 * (rubRate ?? 1) * 100) / 100;
-	return <form onSubmit={submit} className="bg-white border border-gray-100 rounded-xl p-5 space-y-4">
+	return <form onSubmit={submit} className="space-y-4">
 		<h3 className="font-semibold text-gray-800">Доступ за счёт компании</h3>
 		<p className="text-sm text-gray-500">Начисление бесплатно для сотрудника. Лимиты общие для всех его моделей. {rubRate ? `Курс начисления: ${rubRate} ₽ за 1 USD бюджета API.` : 'Суммы указаны в USD.'}</p>
 		<fieldset disabled={busy} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 disabled:opacity-50">
