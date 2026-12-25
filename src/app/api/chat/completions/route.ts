@@ -33,6 +33,7 @@ import { isFreeRouterId, isPromoFreeId } from '@/lib/llm/freeModels.js';
 import { freeRequestBody, routerCatalog, routerModel, zeroPrice } from '@/lib/llm/openRouterCatalog';
 import { requestClient } from '@/lib/requestClient';
 import { retryEmptyStream } from '@/lib/llm/emptyStreamRetry';
+import { FREE_HOP_WINDOW_MS, freeModelsBusyBody, MAX_FREE_HOPS } from '@/lib/llm/freeModelsBusy';
 import { currentModelId, planMarkupPercent, planRouterModels, tariffPlan } from '@/lib/tariffs';
 import { FREE_BEDROCK_PICKER_ID, hasPaidAccess, isFreeBedrockPick, releaseFreeBedrock, reserveFreeBedrock, settleFreeBedrock } from '@/lib/freeBedrock';
 import { pickFreeModels } from '@/lib/modelPicker';
@@ -319,41 +320,41 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // One extra hop when OpenRouter refuses a free model. The failed attempt is logged,
-    // then the next healthy free model is tried once.
-    const refusedText = isFreeModel && response.status === 403 ? await response.clone().text() : '';
-    if (isFreeModel && !geminiPick && (await isRetryableFreeModelFailure(response) || isModelAccessDenied(response.status, refusedText))) {
+    // OpenRouter refuses busy free models with 429. Each refusal is logged, then the next healthy
+    // free model is tried, a few times at most, then Google's free tier, then the free Bedrock model.
+    const freeRefusal = async () => await isRetryableFreeModelFailure(response)
+      || response.status === 403 && isModelAccessDenied(403, await response.clone().text());
+    if (isFreeModel && !geminiPick && await freeRefusal()) {
       const failedModel = trackedModel;
-      const errorText = await response.text();
-      await track(response.status, errorText, failedModel);
-      if (response.status === 403) { rememberRejected(failedModel); } else { rememberUnavailable(failedModel); }
-      // The daily :free cap belongs to the whole OpenRouter account: another :free model would be refused too.
-      const dailyCap = response.status === 429 && errorText.includes('free-models-per-day');
-      let hopped = false;
-      if (!dailyCap) {
-        const candidates = (await routerCatalog()).filter(model => zeroPrice(model) && (!images || model.architecture?.input_modalities?.includes('image'))).map(model => model.id);
-        const routed = await routeFreeModel(failedModel, candidates);
-        if (routed.routedFrom && routed.model !== failedModel) {
-          // The first call was a promo model and spent no step. The :free fallback uses the shared quota.
-          if (!reservedUserId && routed.model.endsWith(':free')) {
-            const step = await reserveFreeStep(user.id);
-            if (!step) {
-              if (budgetReservationId) { await settleBudget(budgetReservationId, null); }
-              return new NextResponse(errorText, { status: response.status });
-            }
-            freeSteps = step;
-            reservedUserId = user.id;
-          }
-          routedFrom = routed.routedFrom;
-          body.model = routed.model;
-          trackedModel = routed.model;
-          response = await completeWithOpenRouter(await freeRequestBody(body));
-          hopped = true;
+      const tried = new Set<string>();
+      let dailyCap = false;
+      let refused = true;
+      while (refused) {
+        const errorText = await response.text();
+        await track(response.status, errorText, trackedModel);
+        if (response.status === 403) { rememberRejected(trackedModel); } else { rememberUnavailable(trackedModel); }
+        tried.add(trackedModel);
+        // The daily :free cap belongs to the whole OpenRouter account: another :free model would be refused too.
+        dailyCap = response.status === 429 && errorText.includes('free-models-per-day');
+        if (dailyCap || tried.size > MAX_FREE_HOPS || Date.now() - startedAt > FREE_HOP_WINDOW_MS) { break; }
+        const candidates = (await routerCatalog()).filter(model => zeroPrice(model) && !tried.has(model.id) && (!images || model.architecture?.input_modalities?.includes('image'))).map(model => model.id);
+        const routed = await routeFreeModel(trackedModel, candidates);
+        if (!routed.routedFrom || tried.has(routed.model)) { break; }
+        // The first call was a promo model and spent no step. The :free fallback uses the shared quota.
+        if (!reservedUserId && routed.model.endsWith(':free')) {
+          const step = await reserveFreeStep(user.id);
+          if (!step) { break; }
+          freeSteps = step;
+          reservedUserId = user.id;
         }
+        routedFrom = failedModel;
+        body.model = routed.model;
+        trackedModel = routed.model;
+        response = await completeWithOpenRouter(await freeRequestBody(body));
+        refused = await freeRefusal();
       }
       // Google's free tier is the reserve when OpenRouter has nothing left to try.
-      let recovered = false;
-      if (!hopped || await isRetryableFreeModelFailure(response)) {
+      if (refused) {
         if (!reservedUserId && process.env.GEMINI_API_KEY) {
           const step = await reserveFreeStep(user.id);
           if (step) {
@@ -364,22 +365,57 @@ export async function POST(req: NextRequest) {
         const sharedFallback = Boolean(reservedUserId) || !isPromoFreeId(String(body.model));
         const reserve = sharedFallback ? await completeWithGemini(body) : null;
         if (reserve) {
-          routedFrom = routedFrom ?? failedModel;
+          routedFrom = failedModel;
           trackedModel = reserve.model;
           trackedSource = usageSource = 'gemini';
           response = reserve.response;
-          recovered = true;
+          refused = false;
         }
       }
-      if (!hopped && !recovered) {
+      // The last resort is the free Bedrock model, paid by AWS credits within its own caps. It reads text only,
+      // and it was already asked when the chat picked it.
+      if (refused && !freeBedrockPick && !images && !hasPaidAccess(budget)) {
+        if (!reservedUserId) {
+          const step = await reserveFreeStep(user.id);
+          if (step) {
+            freeSteps = step;
+            reservedUserId = user.id;
+          }
+        }
+        const reservation = reservedUserId ? await reserveFreeBedrock({ userId: user.id, requestId, chatId, client, body }).catch(error => {
+          // A request this model cannot take is still only a busy answer for the user.
+          if (error instanceof BudgetError) { return null; }
+          throw error;
+        }) : null;
+        if (reservation?.model) {
+          const row = await prisma.bedrockModel.findUnique({ where: { id: reservation.model } });
+          const answer = await completeWithBedrock(reservation, reservation.model, row);
+          trackedSource = 'bedrock';
+          trackedModel = reservation.model;
+          if (answer.ok) {
+            body = reservation;
+            routedFrom = failedModel;
+            freeBedrock = forcedBedrockModel = reservation.model;
+            catalogPrice = row;
+            provider = usageSource = 'bedrock';
+            response = answer;
+            refused = false;
+          } else {
+            // Same rule as above: an unclear failure may have been billed, so its reservation stays.
+            if (answer.headers.get(NOT_BILLED_HEADER) || answer.status < 500 && answer.status !== 408) { await releaseFreeBedrock(requestId); }
+            await track(answer.status, await answer.text());
+          }
+        }
+      }
+      if (refused) {
         if (budgetReservationId) { await settleBudget(budgetReservationId, null); }
         if (reservedUserId) {
           freeSteps = await releaseFreeStep(reservedUserId);
           reservedUserId = null;
         }
-        return new NextResponse(errorText, {
-          status: response.status,
-          headers: freeSteps ? freeStepHeaders(freeSteps) : undefined,
+        return new NextResponse(freeModelsBusyBody(dailyCap), {
+          status: 429,
+          headers: { 'Content-Type': 'application/json', ...(freeSteps ? freeStepHeaders(freeSteps) : {}) },
         });
       }
     }
